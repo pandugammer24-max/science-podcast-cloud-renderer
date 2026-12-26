@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import html
+import io
+import re
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -20,6 +23,7 @@ from common import (
     find_binary,
     format_timestamp,
     get_logger,
+    load_caption_settings,
     load_editing_settings,
     load_json,
     run_subprocess,
@@ -131,7 +135,7 @@ def _compose_preview_card(
             bg = Image.alpha_composite(bg, overlay)
             bg.paste(pip_sq, (px, py), mask)
 
-        # Crisp 2-line Science Documentary Caption preview at bottom-center
+        # Crisp 2-line Science Documentary Caption preview at bottom-center with warm amber keyword highlight
         if caption_text:
             font = _load_preview_font(17)
             lines = _wrap_two_lines(caption_text, max_chars=44)
@@ -139,9 +143,19 @@ def _compose_preview_card(
             cap_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             dc = ImageDraw.Draw(cap_ov)
             dc.rounded_rectangle((46, H - box_h - 14, W - 46, H - 10), radius=8, fill=(10, 14, 24, 185))
+            kws = set(k.lower() for k in load_caption_settings().get("scientific_keywords", []))
+            kw_words = {part for kw in kws for part in kw.split() if len(part) >= 4}
             y_start = H - box_h - 7
             for idx, ln in enumerate(lines):
-                dc.text((W // 2, y_start + idx * 22), ln, font=font, fill=(255, 255, 255, 255), anchor="ma")
+                words = ln.split(" ")
+                total_w = dc.textlength(ln, font=font)
+                cur_x = (W - total_w) / 2.0
+                for w_i, tok in enumerate(words):
+                    clean = re.sub(r"[^a-z]", "", tok.lower())
+                    col = (245, 176, 65, 255) if clean in kw_words else (255, 255, 255, 255)
+                    piece = tok + (" " if w_i < len(words) - 1 else "")
+                    dc.text((cur_x, y_start + idx * 22), piece, font=font, fill=col, anchor="la")
+                    cur_x += dc.textlength(piece, font=font)
             bg = Image.alpha_composite(bg, cap_ov)
 
         bg.convert("RGB").save(out_path, quality=90)
@@ -223,21 +237,31 @@ def _group_into_scenes(
     return scenes
 
 
+def _img_to_data_uri(img_path: Path, max_w: int = 440) -> str:
+    """Embed compact JPEG data URI so storyboard HTML renders reliably in any browser or IDE preview."""
+    with Image.open(img_path) as im:
+        rgb = im.convert("RGB")
+        if rgb.width > max_w:
+            nh = int(round(rgb.height * (max_w / rgb.width)))
+            rgb = rgb.resize((max_w, nh), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=76)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
 def render_html_storyboard(storyboard: dict[str, Any], out_html: Optional[Path] = None) -> Path:
-    """Create a dark documentary HTML review sheet with embedded relative frame paths."""
+    """Create a dark documentary HTML review sheet with self-contained embedded preview thumbnails."""
     out_html = out_html or (STORYBOARD_DIR / "storyboard_review.html")
     scenes = storyboard.get("scenes", [])
     approved_count = sum(1 for s in scenes if s.get("approval_status") == "approved")
     cards_html = []
     for s in scenes:
-        preview_rel = ""
+        img_src = ""
         for p_key in ("composed_preview_path", "source_frame_path"):
             p_val = s.get(p_key, "")
             if p_val and Path(p_val).exists():
-                try:
-                    preview_rel = str(Path(p_val).relative_to(out_html.parent)).replace("\\", "/")
-                except ValueError:
-                    preview_rel = Path(p_val).as_uri()
+                img_src = _img_to_data_uri(Path(p_val))
                 break
 
         status = s.get("approval_status", "pending")
@@ -247,11 +271,19 @@ def render_html_storyboard(storyboard: dict[str, Any], out_html: Optional[Path] 
             "needs_reapproval": "#F59E0B",
         }.get(status, "#64748B")
 
+        pip_txt = (
+            f"{s.get('pip_position', 'top-right')} ({int(s.get('pip_width_ratio', 0.18)*100)}% width, face_ok={s.get('pip_face_ok')})"
+            if s.get("pip_visible", True)
+            else "Disabled (voiceover clip has no on-camera Huberman feed)"
+        )
+        music_name = Path(s.get("music_file", "")).name if s.get("music_file") else "required before render"
+        sfx_name = Path(s.get("sfx_file", "")).name if s.get("sfx_file") else "none"
+
         prompt_block = ""
         if s.get("image_prompt_id"):
             prompt_block = (
-                f"<div class='meta'><strong>Image Prompt ({html.escape(s['image_prompt_id'])}):</strong> "
-                f"{html.escape(s.get('image_prompt_text', '')[:220])}...</div>"
+                f"<div class='meta'><strong>Visual Asset ({html.escape(s['image_prompt_id'])}):</strong> "
+                f"{html.escape(s.get('image_prompt_text', '')[:220])}</div>"
             )
 
         cards_html.append(
@@ -264,17 +296,17 @@ def render_html_storyboard(storyboard: dict[str, Any], out_html: Optional[Path] 
               </div>
               <div class="card-body">
                 <div class="thumb">
-                  {"<img src='" + html.escape(preview_rel) + "' alt='Scene preview' />" if preview_rel else "<div class='no-img'>Frame unavailable</div>"}
+                  {"<img src='" + img_src + "' alt='Scene preview' />" if img_src else "<div class='no-img'>Frame unavailable</div>"}
                 </div>
                 <div class="details">
-                  <p class="excerpt">"{html.escape(s.get('transcript_excerpt') or '(Visual pause / transition)')}"</p>
+                  <p class="excerpt">"{html.escape(s.get('transcript_excerpt') or '(Visual breathing pause)')}"</p>
                   <div class="grid">
                     <div><strong>Main Visual:</strong> {html.escape(s.get('main_visual_type', 'original_footage'))}</div>
-                    <div><strong>Huberman PiP:</strong> {html.escape(s.get('pip_position', 'top-right'))} ({int(s.get('pip_width_ratio', 0.18)*100)}% width, face_ok={s.get('pip_face_ok')})</div>
+                    <div><strong>Huberman PiP:</strong> {html.escape(pip_txt)}</div>
                     <div><strong>Effect:</strong> {html.escape(s.get('video_effect', 'none'))} (zoom {s.get('zoom_factor', 1.0)}x)</div>
                     <div><strong>Transition:</strong> {html.escape(s.get('transition_type', 'fade'))}</div>
-                    <div><strong>Music Mood:</strong> {html.escape(s.get('music_mood', ''))} ({html.escape(s.get('music_file') or 'required before render')})</div>
-                    <div><strong>SFX:</strong> {html.escape(s.get('sfx_file') or 'none')}</div>
+                    <div><strong>Music:</strong> {html.escape(s.get('music_mood', ''))} ({html.escape(music_name)})</div>
+                    <div><strong>SFX:</strong> {html.escape(sfx_name)}</div>
                     <div><strong>License:</strong> {html.escape(s.get('asset_license_status', 'unverified'))}</div>
                   </div>
                   {prompt_block}
