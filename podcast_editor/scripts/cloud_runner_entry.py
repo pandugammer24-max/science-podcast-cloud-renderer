@@ -56,6 +56,25 @@ def _publish_status(r2: Any, job_prefix: str, stage: str, progress: float, detai
     logger.info("CLOUD STAGE [%s %.0f%%]: %s", stage, progress, detail)
 
 
+def _resolve_asset_id(assets: dict[str, int], name: str) -> int | None:
+    if name in assets:
+        return assets[name]
+    import re as _re
+
+    # Match GitHub's release asset name normalization (spaces/special chars -> dots)
+    norm = _re.sub(r"[^A-Za-z0-9._-]+", ".", name).strip(".")
+    norm = _re.sub(r"\.+", ".", norm)
+    for k, aid in assets.items():
+        if k == norm or k.lower() == norm.lower():
+            return aid
+    if ".part_" in name:
+        suffix = name[name.rfind(".part_") :]
+        for k, aid in assets.items():
+            if k.endswith(suffix):
+                return aid
+    return None
+
+
 def _download_github_asset_or_chunks(
     gh: GitHubCloudClient,
     assets: dict[str, int],
@@ -64,18 +83,23 @@ def _download_github_asset_or_chunks(
 ) -> Path:
     dest_path = Path(dest_path).resolve()
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    if asset_name in assets:
-        return gh.download_staging_asset(assets[asset_name], dest_path)
+    direct_id = _resolve_asset_id(assets, asset_name)
+    if direct_id is not None:
+        return gh.download_staging_asset(direct_id, dest_path)
     manifest_name = f"{asset_name}.chunks.json"
-    if manifest_name not in assets:
+    manifest_id = _resolve_asset_id(assets, manifest_name)
+    if manifest_id is None:
         raise KeyError(f"Staging asset '{asset_name}' (or '{manifest_name}') not found in release assets.")
     manifest_p = dest_path.parent / f"_{manifest_name}"
-    gh.download_staging_asset(assets[manifest_name], manifest_p)
+    gh.download_staging_asset(manifest_id, manifest_p)
     manifest = load_json(manifest_p)
     with dest_path.open("wb") as out_f:
         for part_name in manifest.get("parts", []):
+            part_id = _resolve_asset_id(assets, part_name)
+            if part_id is None:
+                raise KeyError(f"Chunk '{part_name}' not found in release assets.")
             part_p = dest_path.parent / f"_{part_name}"
-            gh.download_staging_asset(assets[part_name], part_p)
+            gh.download_staging_asset(part_id, part_p)
             out_f.write(part_p.read_bytes())
             part_p.unlink(missing_ok=True)
     manifest_p.unlink(missing_ok=True)

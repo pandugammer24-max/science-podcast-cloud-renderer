@@ -247,9 +247,12 @@ def dispatch_cloud_render(
         )
         staging_id = ""
     else:
+        import re as _re
+
         rel = gh.create_staging_release(job_id)
         staging_id = str(rel["id"])
-        src_asset_name = f"source_{source_local.name}"
+        safe_src = _re.sub(r"[^A-Za-z0-9._-]+", "_", source_local.name)
+        src_asset_name = f"source_{safe_src}"
         gh.upload_staging_file_resumable(rel["id"], source_local, src_asset_name)
         asset_map = {str(source_local): src_asset_name, timeline["source_file"]: src_asset_name}
         for sc in timeline["scenes"]:
@@ -258,7 +261,8 @@ def dispatch_cloud_render(
                 if val:
                     lp = str(Path(val).resolve())
                     if lp not in asset_map:
-                        aname = f"asset_{len(asset_map)}_{Path(lp).name}"
+                        safe_a = _re.sub(r"[^A-Za-z0-9._-]+", "_", Path(lp).name)
+                        aname = f"asset_{len(asset_map)}_{safe_a}"
                         gh.upload_staging_file_resumable(rel["id"], Path(lp), aname)
                         asset_map[lp] = aname
                     asset_map[val] = asset_map[lp]
@@ -333,13 +337,15 @@ def dispatch_cloud_analyze(source_video: Path, whisper_model: str = "base") -> d
         )
         staging_id = ""
     else:
-        # Reuse existing staging release for the same source file if already uploaded
+        import re as _re
+
         existing_rels = gh.session.get(f"https://api.github.com/repos/{gh.owner}/{gh.repo}/releases", timeout=20).json()
         rel = next((r for r in existing_rels if r.get("tag_name") == f"staging-{job_id}"), None)
         if rel is None:
             rel = gh.create_staging_release(job_id)
         staging_id = str(rel["id"])
-        src_name = f"source_{source_local.name}"
+        safe_src = _re.sub(r"[^A-Za-z0-9._-]+", "_", source_local.name)
+        src_name = f"source_{safe_src}"
         gh.upload_staging_file_resumable(rel["id"], source_local, src_name)
         dispatch_res = gh.trigger_render_workflow(
             job_id=job_id,
