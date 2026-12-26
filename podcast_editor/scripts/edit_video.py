@@ -114,6 +114,8 @@ def _build_main_visual_filter(
     fps: float,
     effect: str,
     zoom_factor: float,
+    fade_in: bool = False,
+    fade_out: bool = False,
 ) -> str:
     """Build smooth FFmpeg filter expression for main-screen footage, approved image, or B-roll."""
     z = max(1.0, min(1.25, zoom_factor))
@@ -166,19 +168,25 @@ def _build_main_visual_filter(
             sw += 1
         if sh % 2:
             sh += 1
-        fade_d = min(0.15, duration_s * 0.1)
         if effect == "cinematic_pull_out":
             cw = f"iw*(1 - 0.14*(1 - n/{total_frames}))"
             ch = f"ih*(1 - 0.14*(1 - n/{total_frames}))"
         else:
             cw = f"iw*(1 - 0.14*(n/{total_frames}))"
             ch = f"ih*(1 - 0.14*(n/{total_frames}))"
+        fades: list[str] = []
+        if fade_in:
+            fades.append(f"fade=t=in:st=0:d={min(0.35, duration_s * 0.15):.2f}")
+        if fade_out:
+            f_out = min(0.50, duration_s * 0.2)
+            fades.append(f"fade=t=out:st={max(0.0, duration_s - f_out):.2f}:d={f_out:.2f}")
+        fade_suffix = ("," + ",".join(fades)) if fades else ""
         return (
             f"[{input_label}]scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
             f"crop=w='{cw}':h='{ch}':x='(iw-ow)/2':y='(ih-oh)/2',"
             f"scale={width}:{height},setsar=1,fps={fps},"
-            f"eq=contrast=1.07:saturation=1.10,vignette=PI/5,"
-            f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={max(0.0, duration_s - fade_d):.2f}:d={fade_d:.2f}[main_v]"
+            f"eq=contrast=1.07:saturation=1.10,vignette=PI/5"
+            f"{fade_suffix}[main_v]"
         )
 
     return (
@@ -196,6 +204,8 @@ def render_segment(
     ring_path: Path,
     seg_out: Path,
     exact_frames: Optional[int] = None,
+    fade_in: bool = False,
+    fade_out: bool = False,
 ) -> Path:
     """Render one timeline scene segment with exact frame count and optional circular Huberman PiP."""
     ffmpeg = find_binary("ffmpeg")
@@ -217,12 +227,14 @@ def render_segment(
         from procedural_scene_effects import iter_scene_rgb_frames
 
         n_frames = exact_frames or max(6, int(round(dur * fps)))
-        fade_d = min(0.15, dur * 0.1)
-        vf = (
-            f"fade=t=in:st=0:d={fade_d:.2f},"
-            f"fade=t=out:st={max(0.0, dur - fade_d):.2f}:d={fade_d:.2f},"
-            "format=yuv420p"
-        )
+        vf_parts: list[str] = []
+        if fade_in:
+            vf_parts.append(f"fade=t=in:st=0:d={min(0.35, dur * 0.15):.2f}")
+        if fade_out:
+            f_out = min(0.50, dur * 0.2)
+            vf_parts.append(f"fade=t=out:st={max(0.0, dur - f_out):.2f}:d={f_out:.2f}")
+        vf_parts.append("format=yuv420p")
+        vf = ",".join(vf_parts)
         seg_out.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
             ffmpeg,
@@ -311,6 +323,8 @@ def render_segment(
             fps,
             scene.get("video_effect", "none"),
             float(scene.get("zoom_factor", 1.0)),
+            fade_in=fade_in,
+            fade_out=fade_out,
         )
     )
 
@@ -492,7 +506,7 @@ def execute_timeline_edits(
     fps = float(output_spec["fps"])
     cum_frames = 0
     segment_files: list[Path] = []
-    for sc in scenes:
+    for idx, sc in enumerate(scenes):
         s_num = int(sc["scene_number"])
         target_cum = max(cum_frames + 1, int(round(float(sc["out_end_s"]) * fps)))
         exact_frames = target_cum - cum_frames
@@ -505,7 +519,18 @@ def execute_timeline_edits(
             continue
 
         logger.info("Rendering edited segment %d/%d (%.2fs–%.2fs, %df)", s_num, len(scenes), sc["src_start_s"], sc["src_end_s"], exact_frames)
-        render_segment(sc, source_video, output_spec, pip_spec, mask_path, ring_path, seg_file, exact_frames=exact_frames)
+        render_segment(
+            sc,
+            source_video,
+            output_spec,
+            pip_spec,
+            mask_path,
+            ring_path,
+            seg_file,
+            exact_frames=exact_frames,
+            fade_in=(idx == 0),
+            fade_out=(idx == len(scenes) - 1),
+        )
         done_set.add(s_num)
         save_json(checkpoint_path, {"completed_scenes": sorted(done_set), "updated_at": utc_now_iso()})
         segment_files.append(seg_file)

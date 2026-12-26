@@ -131,7 +131,11 @@ def verify_final_video(
     if abs(meta["duration_s"] - expected_dur) > 2.5:
         failures.append(f"Duration mismatch: got {meta['duration_s']:.2f}s, expected {expected_dur:.2f}s.")
 
-    blacks = detect_black_frames(video_path)
+    blacks = [
+        b
+        for b in detect_black_frames(video_path, min_black_dur_s=0.05)
+        if b["start_s"] >= 0.4 and b["end_s"] <= max(0.5, expected_dur - 0.6)
+    ]
     if blacks:
         failures.append(f"Detected {len(blacks)} unintended black-frame interval(s).")
 
