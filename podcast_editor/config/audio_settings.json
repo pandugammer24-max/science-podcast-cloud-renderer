@@ -1,0 +1,48 @@
+{
+  "voice": {
+    "highpass_hz": 75,
+    "hum_notch_hz": [50, 60],
+    "noise_reduction_db": 10,
+    "presence_eq_hz": 3200,
+    "presence_eq_gain_db": 2.5,
+    "warmth_eq_hz": 180,
+    "warmth_eq_gain_db": 1.5,
+    "compressor_threshold_db": -18.0,
+    "compressor_ratio": 3.0,
+    "limiter_limit_db": -1.5,
+    "target_lufs": -14.0,
+    "true_peak_db": -1.5,
+    "lra": 9.0
+  },
+  "music": {
+    "mandatory": true,
+    "base_volume_db": -20.0,
+    "duck_threshold": 0.025,
+    "duck_ratio": 8.0,
+    "duck_attack_ms": 40,
+    "duck_release_ms": 350,
+    "crossfade_s": 2.0,
+    "require_license_manifest": true,
+    "mood_profiles": [
+      "neuroscience_intellectual",
+      "psychology_atmospheric",
+      "emotional_underscore",
+      "minimal_ambient_science",
+      "tension_transition"
+    ]
+  },
+  "sfx": {
+    "mandatory": true,
+    "max_volume_db": -14.0,
+    "min_gap_between_sfx_s": 6.0,
+    "require_license_manifest": true,
+    "allowed_categories": [
+      "soft_whoosh",
+      "transition_accent",
+      "subtle_impact",
+      "atmospheric_texture",
+      "gentle_riser",
+      "scientific_interface"
+    ]
+  }
+}

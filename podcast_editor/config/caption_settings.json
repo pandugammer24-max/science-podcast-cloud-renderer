@@ -1,0 +1,31 @@
+{
+  "style_name": "PREMIUM_SCIENCE_DOCUMENTARY",
+  "font_name": "DejaVu Sans",
+  "font_size_1080p": 54,
+  "bold": true,
+  "primary_color_hex": "#FFFFFF",
+  "highlight_color_hex": "#F5B041",
+  "outline_color_hex": "#0B0F19",
+  "back_color_hex": "#0B0F19",
+  "back_opacity": 0.55,
+  "outline_width": 2,
+  "shadow_depth": 2,
+  "max_lines": 2,
+  "max_chars_per_line": 38,
+  "alignment": "bottom_center",
+  "margin_v_1080p": 70,
+  "margin_lr_1080p": 140,
+  "low_confidence_threshold": 0.65,
+  "burn_in": true,
+  "export_srt": true,
+  "export_vtt": true,
+  "scientific_keywords": [
+    "dopamine", "serotonin", "norepinephrine", "epinephrine", "cortisol",
+    "melatonin", "testosterone", "estrogen", "neuroplasticity", "synapse",
+    "synapses", "neuron", "neurons", "prefrontal cortex", "amygdala",
+    "hippocampus", "striatum", "nucleus accumbens", "ventral tegmental area",
+    "circadian", "suprachiasmatic", "retina", "optic nerve", "autonomic",
+    "parasympathetic", "sympathetic", "acetylcholine", "glutamate", "gaba",
+    "adenosine", "mitochondria", "plasticity", "baseline", "receptor", "receptors"
+  ]
+}

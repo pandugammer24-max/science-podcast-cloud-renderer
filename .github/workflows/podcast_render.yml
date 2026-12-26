@@ -1,0 +1,143 @@
+name: Cloud Podcast Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Pipeline stage to run on cloud runner (analyze or render)"
+        required: true
+        default: "render"
+        type: choice
+        options:
+          - analyze
+          - render
+      job_id:
+        description: "Unique job identifier"
+        required: true
+        type: string
+      job_prefix:
+        description: "Cloud storage prefix for this job"
+        required: true
+        type: string
+      storyboard_version:
+        description: "Approved storyboard version"
+        required: false
+        default: "1"
+        type: string
+      storage_backend:
+        description: "Storage backend (r2 or github)"
+        required: false
+        default: "r2"
+        type: choice
+        options:
+          - r2
+          - github
+      staging_release_id:
+        description: "Private GitHub draft release ID when storage_backend=github"
+        required: false
+        default: ""
+        type: string
+      source_key:
+        description: "Remote key or staging asset name (analyze mode)"
+        required: false
+        default: ""
+        type: string
+      whisper_model:
+        description: "faster-whisper model size (analyze mode)"
+        required: false
+        default: "base"
+        type: string
+      allow_4k:
+        description: "Export 3840x2160 instead of 1920x1080"
+        required: false
+        default: "false"
+        type: string
+      runner_label:
+        description: "GitHub-hosted runner label (ubuntu-latest or eligible larger runner)"
+        required: false
+        default: "ubuntu-latest"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  cloud-process:
+    runs-on: ${{ inputs.runner_label || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    env:
+      PYTHONPATH: ${{ github.workspace }}/podcast_editor/scripts
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_REGION: ${{ secrets.R2_REGION || 'auto' }}
+
+    steps:
+      - name: Checkout editing scripts
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install FFmpeg and system fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install boto3 faster-whisper opencv-python-headless av numpy Pillow pysubs2 soundfile requests PyNaCl PyYAML
+
+      - name: Execute cloud ${{ inputs.mode }} pipeline
+        run: |
+          python podcast_editor/scripts/cloud_runner_entry.py \
+            --mode "${{ inputs.mode }}" \
+            --job-id "${{ inputs.job_id }}" \
+            --job-prefix "${{ inputs.job_prefix }}" \
+            --storage-backend "${{ inputs.storage_backend || 'r2' }}" \
+            --staging-release-id "${{ inputs.staging_release_id }}" \
+            --source-key "${{ inputs.source_key }}" \
+            --whisper-model "${{ inputs.whisper_model }}" \
+            --allow-4k "${{ inputs.allow_4k }}"
+
+      - name: Upload workflow outputs (when storage_backend=github)
+        if: always() && (inputs.storage_backend == 'github')
+        uses: actions/upload-artifact@v4
+        with:
+          name: podcast-outputs-${{ inputs.job_id }}
+          path: |
+            podcast_editor/output/final_podcast_documentary.mp4
+            podcast_editor/output/captions.srt
+            podcast_editor/output/captions.vtt
+            podcast_editor/project/storyboard/storyboard.json
+            podcast_editor/project/storyboard/storyboard_review.html
+            podcast_editor/project/storyboard/frames/*.jpg
+            podcast_editor/project/transcript/*.json
+            podcast_editor/project/image_prompts/*
+            podcast_editor/project/editing_decisions/analysis.json
+            podcast_editor/project/reports/*.json
+          if-no-files-found: ignore
+
+      - name: Upload lightweight QA & editing reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-reports-${{ inputs.job_id }}
+          path: |
+            podcast_editor/project/reports/*.json
+            logs/*.log
+          if-no-files-found: ignore
+
+      - name: Cleanup runner workspace media
+        if: always()
+        run: |
+          rm -rf /tmp/podcast_runner_analyze /tmp/podcast_runner_render podcast_editor/output/*

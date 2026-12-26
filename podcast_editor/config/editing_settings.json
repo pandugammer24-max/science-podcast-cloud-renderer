@@ -1,0 +1,50 @@
+{
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "preset_4k_width": 3840,
+    "preset_4k_height": 2160,
+    "video_codec": "libx264",
+    "crf": 18,
+    "x264_preset": "medium",
+    "pixel_format": "yuv420p",
+    "audio_codec": "aac",
+    "audio_bitrate": "192k",
+    "audio_sample_rate": 48000
+  },
+  "huberman_pip": {
+    "enabled": true,
+    "position": "top-right",
+    "width_ratio": 0.18,
+    "margin_x_ratio": 0.03,
+    "margin_y_ratio": 0.04,
+    "border_px": 3,
+    "border_color": "#F59E0B",
+    "shadow_opacity": 0.55,
+    "shadow_offset_px": 6,
+    "require_face_check": true
+  },
+  "editing": {
+    "min_silence_cut_s": 0.85,
+    "keep_silence_pad_s": 0.15,
+    "min_scene_duration_s": 4.0,
+    "max_scene_duration_s": 18.0,
+    "default_transition": "fade",
+    "transition_duration_s": 0.35,
+    "image_motion_default": "subtle_push_in",
+    "zoom_factor_default": 1.06,
+    "segment_checkpointing": true,
+    "require_storyboard_approval": true
+  },
+  "cloud": {
+    "provider": "cloudflare_r2",
+    "endpoint_url": "",
+    "bucket_name": "",
+    "region": "auto",
+    "prefix": "podcast-editor",
+    "github_owner": "pandugammer24-max",
+    "github_repo": "science-podcast-cloud-renderer",
+    "workflow_file": "podcast_render.yml",
+    "runner_label": "ubuntu-latest"
+  }
+}
