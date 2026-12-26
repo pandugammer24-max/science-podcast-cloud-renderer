@@ -399,4 +399,23 @@ def test_multi_section_bgm_crossfade(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert Path(res["mixed_audio_wav"]).exists() and res["music_sections"] == 2
 
 
+def test_caption_sync_preserves_words_and_splits_pauses(tmp_path: Path) -> None:
+    """Ensure edited_text keeps Whisper word timings and cues never bridge >=0.4s pauses."""
+    raw_words = [
+        {"word": " just", "start": 10.0, "end": 10.2, "probability": 0.99},
+        {"word": " slightly.", "start": 10.2, "end": 10.6, "probability": 0.99},
+        {"word": " Now", "start": 15.0, "end": 15.3, "probability": 0.99},
+        {"word": " move", "start": 15.3, "end": 15.6, "probability": 0.99},
+    ]
+    aligned = generate_captions._align_edited_text_to_words("just nod. Now move", raw_words, 10.0, 15.6)
+    assert aligned[2]["word"] == "Now" and aligned[2]["start"] == pytest.approx(15.0, abs=0.05)
+
+    mapped = [{"word": w["word"], "out_start_s": w["start"], "out_end_s": w["end"]} for w in aligned]
+    cues = generate_captions._group_words_into_lines(mapped, max_chars_per_line=28, max_lines=1, max_words_per_cue=4, hard_max_words=4)
+    assert len(cues) == 2
+    assert cues[0]["end_s"] <= 11.0
+    assert cues[1]["start_s"] >= 14.9
+
+
+
 

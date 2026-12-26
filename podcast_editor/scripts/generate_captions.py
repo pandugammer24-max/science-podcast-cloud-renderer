@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import re
 import sys
 from pathlib import Path
@@ -200,14 +201,106 @@ def find_single_highlight_span(text: str, keywords: list[str]) -> Optional[tuple
     return None
 
 
+def _merge_hyphenated_whisper_words(raw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Combine subword tokens like ['non', '-sleep'] back into whole spoken words keeping exact bounds."""
+    merged: list[dict[str, Any]] = []
+    for w in raw_words:
+        txt = str(w.get("word", "")).strip()
+        if not txt:
+            continue
+        if merged and (txt.startswith("-") or merged[-1]["word"].endswith("-")):
+            merged[-1]["word"] = merged[-1]["word"] + txt
+            merged[-1]["end"] = max(float(merged[-1]["end"]), float(w["end"]))
+            if "probability" in w:
+                merged[-1]["probability"] = min(float(merged[-1].get("probability", 1.0)), float(w["probability"]))
+        else:
+            merged.append(
+                {
+                    "word": txt,
+                    "start": float(w["start"]),
+                    "end": float(w["end"]),
+                    "probability": float(w.get("probability", 1.0)),
+                }
+            )
+    return merged
+
+
+def _align_edited_text_to_words(
+    edited_text: str,
+    raw_words: list[dict[str, Any]],
+    seg_start_s: float,
+    seg_end_s: float,
+) -> list[dict[str, Any]]:
+    """Preserve real Whisper word timestamps when only small typo edits exist in edited_text."""
+    ed_tokens = [t.strip() for t in edited_text.split() if t.strip()]
+    if not ed_tokens:
+        return []
+    orig = _merge_hyphenated_whisper_words(raw_words)
+    if not orig:
+        dur = max(0.2, seg_end_s - seg_start_s) / len(ed_tokens)
+        return [
+            {"word": tok, "start": seg_start_s + i * dur, "end": seg_start_s + (i + 1) * dur, "probability": 0.9}
+            for i, tok in enumerate(ed_tokens)
+        ]
+
+    norm = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    a = [norm(w["word"]) for w in orig]
+    b = [norm(t) for t in ed_tokens]
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    aligned: list[dict[str, Any]] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for oi, ej in zip(range(i1, i2), range(j1, j2)):
+                w = orig[oi]
+                aligned.append(
+                    {
+                        "word": ed_tokens[ej],
+                        "start": float(w["start"]),
+                        "end": float(w["end"]),
+                        "probability": float(w.get("probability", 1.0)),
+                    }
+                )
+        elif tag == "replace":
+            span_s = float(orig[i1]["start"])
+            span_e = float(orig[max(i1, i2 - 1)]["end"])
+            cnt = max(1, j2 - j1)
+            step = max(0.05, (span_e - span_s) / cnt)
+            for k, ej in enumerate(range(j1, j2)):
+                aligned.append(
+                    {
+                        "word": ed_tokens[ej],
+                        "start": span_s + k * step,
+                        "end": span_s + (k + 1) * step,
+                        "probability": 0.85,
+                    }
+                )
+        elif tag == "insert":
+            anchor_t = float(orig[i1 - 1]["end"]) if i1 > 0 else float(orig[0]["start"])
+            next_t = float(orig[i1]["start"]) if i1 < len(orig) else anchor_t + 0.35
+            span_e = max(anchor_t + 0.15, min(next_t, anchor_t + 0.45))
+            cnt = max(1, j2 - j1)
+            step = (span_e - anchor_t) / cnt
+            for k, ej in enumerate(range(j1, j2)):
+                aligned.append(
+                    {
+                        "word": ed_tokens[ej],
+                        "start": anchor_t + k * step,
+                        "end": anchor_t + (k + 1) * step,
+                        "probability": 0.85,
+                    }
+                )
+    return aligned
+
+
 def _group_words_into_lines(
     words: list[dict[str, Any]],
     max_chars_per_line: int,
     max_lines: int = 1,
     max_words_per_cue: int = 4,
     hard_max_words: int = 4,
+    max_pause_gap_s: float = 0.40,
 ) -> list[dict[str, Any]]:
-    """Group word-timed items into punchy single-line CapCut captions (max 4-5 words)."""
+    """Group word-timed items into punchy single-line CapCut captions without bridging speech pauses."""
     cues: list[dict[str, Any]] = []
     buf: list[dict[str, Any]] = []
 
@@ -215,14 +308,28 @@ def _group_words_into_lines(
         txt = w["word"].strip()
         if not txt:
             continue
+        gap_s = float(w["out_start_s"]) - float(buf[-1]["out_end_s"]) if buf else 0.0
         cand_len = len(" ".join(x["word"].strip() for x in buf + [w]))
-        if buf and (len(buf) >= hard_max_words or (max_lines == 1 and cand_len > max_chars_per_line and len(buf) >= 2)):
+        if buf and (
+            gap_s >= max_pause_gap_s
+            or len(buf) >= hard_max_words
+            or (max_lines == 1 and cand_len > max_chars_per_line and len(buf) >= 2)
+        ):
             cues.append(_finalize_cue(buf, max_chars_per_line, max_lines))
             buf = [w]
+            if txt.endswith((".", "!", "?")):
+                cues.append(_finalize_cue(buf, max_chars_per_line, max_lines))
+                buf = []
             continue
         buf.append(w)
-        ends_sentence = txt.endswith((".", "!", "?", ","))
-        if len(buf) >= hard_max_words or (len(buf) >= max_words_per_cue) or (ends_sentence and len(buf) >= 2):
+        ends_sentence = txt.endswith((".", "!", "?"))
+        ends_clause = txt.endswith((",", ";", ":"))
+        if (
+            len(buf) >= hard_max_words
+            or (len(buf) >= max_words_per_cue)
+            or ends_sentence
+            or (ends_clause and len(buf) >= 2)
+        ):
             cues.append(_finalize_cue(buf, max_chars_per_line, max_lines))
             buf = []
 
@@ -240,9 +347,16 @@ def _finalize_cue(buf: list[dict[str, Any]], max_chars_per_line: int, max_lines:
         mid_tok = (len(tokens) + 1) // 2
         lines = [" ".join(tokens[:mid_tok]), " ".join(tokens[mid_tok:])]
 
+    start_s = float(buf[0]["out_start_s"])
+    end_s = float(buf[-1]["out_end_s"])
+    # Trim Whisper leading silence bleed onto the first spoken word
+    first_dur = float(buf[0]["out_end_s"]) - start_s
+    if first_dur > 0.72 and (len(buf) >= 2 or len(tokens[0]) <= 4):
+        start_s = max(start_s, float(buf[0]["out_end_s"]) - 0.50)
+
     return {
-        "start_s": float(buf[0]["out_start_s"]),
-        "end_s": max(float(buf[-1]["out_end_s"]), float(buf[0]["out_start_s"]) + 0.35),
+        "start_s": start_s,
+        "end_s": max(end_s, start_s + 0.35),
         "plain_text": "\n".join(lines),
     }
 
@@ -299,31 +413,24 @@ def generate_captions(
     H = int(out_spec.get("height", 1080))
     cfg = load_caption_settings()
 
-    # Collect output-timeline-mapped words
+    # Collect output-timeline-mapped words preserving exact word timestamps
     mapped_words: list[dict[str, Any]] = []
     for seg in transcript.get("segments", []):
         edited = (seg.get("edited_text") or "").strip()
         words = seg.get("words", [])
-        if edited or not words:
-            text_val = edited or seg.get("text", "").strip()
-            toks = text_val.split()
-            if not toks:
-                continue
-            s0, s1 = float(seg["start_s"]), float(seg["end_s"])
-            dur = max(0.2, s1 - s0) / len(toks)
-            for i, tok in enumerate(toks):
-                wt0 = s0 + i * dur
-                wt1 = s0 + (i + 1) * dur
-                ot0 = map_source_time_to_output(wt0, scenes) if scenes else wt0
-                ot1 = map_source_time_to_output(wt1, scenes) if scenes else wt1
-                if ot0 is not None and ot1 is not None:
-                    mapped_words.append({"word": tok, "out_start_s": ot0, "out_end_s": ot1})
+        if edited:
+            word_items = _align_edited_text_to_words(edited, words, float(seg["start_s"]), float(seg["end_s"]))
+        elif not words:
+            text_val = seg.get("text", "").strip()
+            word_items = _align_edited_text_to_words(text_val, [], float(seg["start_s"]), float(seg["end_s"]))
         else:
-            for w in words:
-                ot0 = map_source_time_to_output(float(w["start"]), scenes) if scenes else float(w["start"])
-                ot1 = map_source_time_to_output(float(w["end"]), scenes) if scenes else float(w["end"])
-                if ot0 is not None and ot1 is not None:
-                    mapped_words.append({"word": w["word"], "out_start_s": ot0, "out_end_s": ot1})
+            word_items = _merge_hyphenated_whisper_words(words)
+
+        for w in word_items:
+            ot0 = map_source_time_to_output(float(w["start"]), scenes) if scenes else float(w["start"])
+            ot1 = map_source_time_to_output(float(w["end"]), scenes) if scenes else float(w["end"])
+            if ot0 is not None and ot1 is not None:
+                mapped_words.append({"word": w["word"], "out_start_s": ot0, "out_end_s": ot1})
 
     cues = _group_words_into_lines(
         mapped_words,
