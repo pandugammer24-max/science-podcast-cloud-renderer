@@ -15,6 +15,8 @@ from typing import Any, Optional
 
 import requests
 from nacl import encoding, public
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from common import get_logger, get_secret, load_editing_settings, save_json, set_secret
 
@@ -111,6 +113,9 @@ class GitHubCloudClient:
             )
 
         self.session = requests.Session()
+        retry_cfg = Retry(total=4, backoff_factor=1.0, status_forcelist=[429, 500, 502, 503, 504], allowed_methods=None)
+        adapter = HTTPAdapter(max_retries=retry_cfg)
+        self.session.mount("https://", adapter)
         self.session.headers.update(
             {
                 "Authorization": f"Bearer {self.token}",
@@ -144,18 +149,27 @@ class GitHubCloudClient:
         r.raise_for_status()
         return r.json()
 
-    def ensure_private_repo(self, repo_name: Optional[str] = None) -> dict[str, Any]:
+    def ensure_private_repo(self, repo_name: Optional[str] = None, make_public: Optional[bool] = None) -> dict[str, Any]:
         user = self.get_authenticated_user()
         owner = self.owner or user["login"]
         name = repo_name or self.repo
         if not name:
             raise ValueError("Repository name is required.")
 
+        cfg = load_editing_settings().get("cloud", {})
+        want_public = (cfg.get("repo_visibility", "private") == "public") if make_public is None else make_public
+
         r = self.session.get(f"{GITHUB_API}/repos/{owner}/{name}", timeout=20)
         if r.status_code == 200:
             data = r.json()
-            if not data.get("private", False):
-                raise PermissionError(f"Repository {owner}/{name} exists but is NOT private! Refusing to use public repo.")
+            if data.get("private", False) and want_public:
+                upd = self.session.patch(
+                    f"{GITHUB_API}/repos/{owner}/{name}",
+                    json={"private": False},
+                    timeout=20,
+                )
+                upd.raise_for_status()
+                data = upd.json()
             self.owner, self.repo = owner, name
             return data
 
@@ -163,9 +177,9 @@ class GitHubCloudClient:
             f"{GITHUB_API}/user/repos",
             json={
                 "name": name,
-                "private": True,
+                "private": not want_public,
                 "auto_init": False,
-                "description": "Private cloud rendering pipeline for Science Podcast Documentary Editor",
+                "description": "Cloud rendering pipeline scripts for Science Podcast Documentary Editor (no media stored in repo)",
             },
             timeout=20,
         )

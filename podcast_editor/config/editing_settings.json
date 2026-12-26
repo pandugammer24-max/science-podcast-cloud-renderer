@@ -44,6 +44,7 @@
     "prefix": "podcast-editor",
     "github_owner": "pandugammer24-max",
     "github_repo": "science-podcast-cloud-renderer",
+    "repo_visibility": "public",
     "workflow_file": "podcast_render.yml",
     "runner_label": "ubuntu-latest"
   }
