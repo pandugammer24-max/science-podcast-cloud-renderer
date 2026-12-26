@@ -220,6 +220,17 @@ def run_cloud_render(
                         if k_orig.replace("\\", "/").rsplit("/", 1)[-1] == bname:
                             sc[field] = v_local
                             break
+        ps = sc.get("procedural_spec") or {}
+        if ps.get("secondary_image_path"):
+            old_s = ps["secondary_image_path"]
+            if old_s in local_map:
+                ps["secondary_image_path"] = local_map[old_s]
+            else:
+                bname = old_s.replace("\\", "/").rsplit("/", 1)[-1]
+                for k_orig, v_local in local_map.items():
+                    if k_orig.replace("\\", "/").rsplit("/", 1)[-1] == bname:
+                        ps["secondary_image_path"] = v_local
+                        break
         if sc.get("music_file"):
             music_entries.append({"file_path": sc["music_file"], "rights_confirmed": True})
         if sc.get("sfx_file"):

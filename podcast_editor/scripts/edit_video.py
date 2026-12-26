@@ -152,17 +152,33 @@ def _build_main_visual_filter(
             f"scale={width}:{height},setsar=1,fps={fps}[main_v]"
         )
 
-    # Original footage or B-roll
-    if effect in ("punch_in", "subtle_push_in") and z > 1.01:
+    # Original footage or moving B-roll with dynamic cinematic zoom + color vignette
+    if effect in ("punch_in", "subtle_push_in", "cinematic_push_in", "cinematic_pull_out") and z > 1.01:
         zw = int(round(width * z))
         zh = int(round(height * z))
         if zw % 2:
             zw += 1
         if zh % 2:
             zh += 1
+        sw = int(round(width * 1.18))
+        sh = int(round(height * 1.18))
+        if sw % 2:
+            sw += 1
+        if sh % 2:
+            sh += 1
+        fade_d = min(0.15, duration_s * 0.1)
+        if effect == "cinematic_pull_out":
+            cw = f"iw*(1 - 0.14*(1 - n/{total_frames}))"
+            ch = f"ih*(1 - 0.14*(1 - n/{total_frames}))"
+        else:
+            cw = f"iw*(1 - 0.14*(n/{total_frames}))"
+            ch = f"ih*(1 - 0.14*(n/{total_frames}))"
         return (
-            f"[{input_label}]scale={zw}:{zh}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2,setsar=1,fps={fps}[main_v]"
+            f"[{input_label}]scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
+            f"crop=w='{cw}':h='{ch}':x='(iw-ow)/2':y='(ih-oh)/2',"
+            f"scale={width}:{height},setsar=1,fps={fps},"
+            f"eq=contrast=1.07:saturation=1.10,vignette=PI/5,"
+            f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={max(0.0, duration_s - fade_d):.2f}:d={fade_d:.2f}[main_v]"
         )
 
     return (
@@ -193,15 +209,71 @@ def render_segment(
     pip_visible = bool(scene.get("pip_visible", True))
     v_type = scene.get("main_visual_type", "original_footage")
     v_path = scene.get("main_visual_path", "")
-    need_src_video = pip_visible or (v_type == "original_footage") or (not v_path) or (not Path(v_path).exists())
+    proc_spec = scene.get("procedural_spec")
 
-    cmd: list[str] = [ffmpeg, "-y"]
+    # Fast, high-motion procedural 30fps rawvideo pipe for animated scientific scenes
+    if proc_spec and not pip_visible and v_type != "b_roll":
+        import subprocess
+        from procedural_scene_effects import iter_scene_rgb_frames
+
+        n_frames = exact_frames or max(6, int(round(dur * fps)))
+        fade_d = min(0.15, dur * 0.1)
+        vf = (
+            f"fade=t=in:st=0:d={fade_d:.2f},"
+            f"fade=t=out:st={max(0.0, dur - fade_d):.2f}:d={fade_d:.2f},"
+            "format=yuv420p"
+        )
+        seg_out.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-f",
+            "rawvideo",
+            "-vcodec",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{W}x{H}",
+            "-r",
+            f"{fps}",
+            "-i",
+            "-",
+            "-vf",
+            vf,
+            "-an",
+            "-c:v",
+            output_spec.get("video_codec", "libx264"),
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-frames:v",
+            str(n_frames),
+            str(seg_out),
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert proc.stdin is not None
+        try:
+            for raw_bytes in iter_scene_rgb_frames(scene, W, H, n_frames):
+                proc.stdin.write(raw_bytes)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        _, err_b = proc.communicate(timeout=180)
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg rawvideo pipe failed (exit {proc.returncode}): {err_b.decode('utf-8', 'replace')[-1500:]}")
+        return seg_out
+
+    need_src_video = pip_visible or (v_type == "original_footage") or (not v_path) or (not Path(v_path).exists())
+    broll_ss = float(scene.get("broll_src_start_s") or src_start)
+
+    cmd = [ffmpeg, "-y"]
     if need_src_video:
         cmd.extend(["-ss", f"{src_start:.3f}", "-t", f"{dur:.3f}", "-i", str(source_video)])
         next_idx = 1
         main_in_label = "src_v"
     else:
-        # No source video frames needed when replacing main visual with approved image/B-roll & PiP is off
         next_idx = 0
         main_in_label = "0:v"
 
@@ -210,7 +282,7 @@ def render_segment(
         main_in_label = f"{next_idx}:v"
         next_idx += 1
     elif v_type == "b_roll" and v_path and Path(v_path).exists():
-        cmd.extend(["-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", str(v_path)])
+        cmd.extend(["-ss", f"{broll_ss:.3f}", "-t", f"{dur:.3f}", "-i", str(v_path)])
         main_in_label = f"{next_idx}:v"
         next_idx += 1
 

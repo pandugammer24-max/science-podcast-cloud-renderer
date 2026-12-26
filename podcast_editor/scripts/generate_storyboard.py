@@ -56,8 +56,9 @@ def _extract_frame(video_path: Path, timestamp_s: float, out_jpg: Path, width: i
     return out_jpg if proc.returncode == 0 and out_jpg.exists() else None
 
 
-def _load_preview_font(size: int = 17) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+def _load_preview_font(size: int = 20) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     for candidate in (
+        "C:/Windows/Fonts/ariblk.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
         "C:/Windows/Fonts/segoeuib.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -70,21 +71,99 @@ def _load_preview_font(size: int = 17) -> ImageFont.FreeTypeFont | ImageFont.Ima
     return ImageFont.load_default()
 
 
-def _wrap_two_lines(text: str, max_chars: int = 44) -> list[str]:
-    words = text.split()
-    lines: list[str] = []
-    cur: list[str] = []
-    for w in words:
-        if cur and sum(len(x) + 1 for x in cur) + len(w) > max_chars:
-            lines.append(" ".join(cur))
-            cur = [w]
-            if len(lines) == 2:
-                break
-        else:
-            cur.append(w)
-    if cur and len(lines) < 2:
-        lines.append(" ".join(cur))
-    return lines[:2]
+def _wrap_two_lines(text: str, max_chars: int = 22) -> list[str]:
+    """Limit CapCut-style preview captions strictly to 4-5 concise words."""
+    words = text.split()[:5]
+    if len(words) > 4 and len(" ".join(words)) > max_chars:
+        words = words[:4]
+    full = " ".join(words)
+    if len(full) <= max_chars or len(words) <= 2:
+        return [full] if full else []
+    mid = (len(words) + 1) // 2
+    return [" ".join(words[:mid]), " ".join(words[mid:])]
+
+
+def _draw_capcut_caption_on_rgba(bg: Image.Image, caption_text: str, font_px: int = 21) -> Image.Image:
+    """Draw CapCut-style 4-5 word bold white + warm yellow stroke caption (no bulky dark box)."""
+    if not caption_text:
+        return bg
+    W, H = bg.size
+    font = _load_preview_font(font_px)
+    lines = _wrap_two_lines(caption_text, max_chars=24)
+    if not lines:
+        return bg
+    cap_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    dc = ImageDraw.Draw(cap_ov)
+    kws = {part for kw in load_caption_settings().get("scientific_keywords", []) for part in kw.lower().split() if len(part) >= 4}
+    line_step = int(font_px * 1.25)
+    y_start = H - int(H * 0.14) - (len(lines) - 1) * line_step
+    for idx, ln in enumerate(lines):
+        words = ln.split(" ")
+        total_w = dc.textlength(ln, font=font)
+        cur_x = (W - total_w) / 2.0
+        any_kw = any(re.sub(r"[^a-z]", "", w.lower()) in kws for w in words)
+        for w_i, tok in enumerate(words):
+            clean = re.sub(r"[^a-z]", "", tok.lower())
+            is_hi = (clean in kws) or (not any_kw and w_i == len(words) - 1 and len(clean) >= 3)
+            col = (255, 214, 10, 255) if is_hi else (255, 255, 255, 255)
+            piece = tok + (" " if w_i < len(words) - 1 else "")
+            dc.text(
+                (cur_x, y_start + idx * line_step),
+                piece,
+                font=font,
+                fill=col,
+                anchor="la",
+                stroke_width=max(2, font_px // 7),
+                stroke_fill=(0, 0, 0, 245),
+            )
+            cur_x += dc.textlength(piece, font=font)
+    return Image.alpha_composite(bg, cap_ov)
+
+
+def compose_animated_webp_preview(
+    scene: dict[str, Any],
+    caption_text: str,
+    out_webp: Path,
+    source_frame: Optional[Path] = None,
+) -> Path:
+    """Render a compact 7-frame animated WebP showing actual motion, effects, and CapCut 4-5 word caption."""
+    from procedural_scene_effects import render_scene_frame
+
+    W, H = 384, 216
+    n_frames = 7
+    frames: list[Image.Image] = []
+    out_webp.parent.mkdir(parents=True, exist_ok=True)
+
+    if scene.get("procedural_spec"):
+        for i in range(n_frames):
+            arr = render_scene_frame(scene, W, H, i / max(1, n_frames - 1))
+            im = Image.fromarray(arr, mode="RGB").convert("RGBA")
+            im = _draw_capcut_caption_on_rgba(im, caption_text, font_px=16)
+            frames.append(im.convert("RGB"))
+    else:
+        assert source_frame and source_frame.exists()
+        with Image.open(source_frame) as src:
+            rgb = src.convert("RGB")
+            sw, sh = rgb.size
+            for i in range(n_frames):
+                p = i / max(1, n_frames - 1)
+                zoom = 1.0 + 0.14 * p if scene.get("video_effect", "").endswith("push_in") else 1.14 - 0.14 * p
+                cw, ch = int(sw / zoom), int(sh / zoom)
+                x0, y0 = (sw - cw) // 2, (sh - ch) // 2
+                fr = rgb.crop((x0, y0, x0 + cw, y0 + ch)).resize((W, H), Image.Resampling.LANCZOS).convert("RGBA")
+                fr = _draw_capcut_caption_on_rgba(fr, caption_text, font_px=16)
+                frames.append(fr.convert("RGB"))
+
+    frames[0].save(
+        out_webp,
+        format="WEBP",
+        save_all=True,
+        append_images=frames[1:],
+        duration=220,
+        loop=0,
+        quality=72,
+    )
+    return out_webp
 
 
 def _compose_preview_card(
@@ -135,28 +214,8 @@ def _compose_preview_card(
             bg = Image.alpha_composite(bg, overlay)
             bg.paste(pip_sq, (px, py), mask)
 
-        # Crisp 2-line Science Documentary Caption preview at bottom-center with warm amber keyword highlight
-        if caption_text:
-            font = _load_preview_font(17)
-            lines = _wrap_two_lines(caption_text, max_chars=44)
-            box_h = 30 if len(lines) == 1 else 52
-            cap_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-            dc = ImageDraw.Draw(cap_ov)
-            dc.rounded_rectangle((46, H - box_h - 14, W - 46, H - 10), radius=8, fill=(10, 14, 24, 185))
-            kws = set(k.lower() for k in load_caption_settings().get("scientific_keywords", []))
-            kw_words = {part for kw in kws for part in kw.split() if len(part) >= 4}
-            y_start = H - box_h - 7
-            for idx, ln in enumerate(lines):
-                words = ln.split(" ")
-                total_w = dc.textlength(ln, font=font)
-                cur_x = (W - total_w) / 2.0
-                for w_i, tok in enumerate(words):
-                    clean = re.sub(r"[^a-z]", "", tok.lower())
-                    col = (245, 176, 65, 255) if clean in kw_words else (255, 255, 255, 255)
-                    piece = tok + (" " if w_i < len(words) - 1 else "")
-                    dc.text((cur_x, y_start + idx * 22), piece, font=font, fill=col, anchor="la")
-                    cur_x += dc.textlength(piece, font=font)
-            bg = Image.alpha_composite(bg, cap_ov)
+        # Crisp CapCut 4-5 word caption preview at bottom-center
+        bg = _draw_capcut_caption_on_rgba(bg, caption_text, font_px=22)
 
         bg.convert("RGB").save(out_path, quality=90)
     return out_path
@@ -238,7 +297,10 @@ def _group_into_scenes(
 
 
 def _img_to_data_uri(img_path: Path, max_w: int = 440) -> str:
-    """Embed compact JPEG data URI so storyboard HTML renders reliably in any browser or IDE preview."""
+    """Embed compact animated WebP or JPEG data URI so storyboard HTML renders reliably everywhere."""
+    if img_path.suffix.lower() == ".webp":
+        b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+        return f"data:image/webp;base64,{b64}"
     with Image.open(img_path) as im:
         rgb = im.convert("RGB")
         if rgb.width > max_w:

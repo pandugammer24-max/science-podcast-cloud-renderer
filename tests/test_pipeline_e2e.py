@@ -324,3 +324,41 @@ def test_github_secret_encryption_and_wav_extract(tmp_path: Path) -> None:
     wav_out = transcribe.extract_speech_wav(media["src_mp4"], tmp_path / "speech_16k.wav")
     assert wav_out.exists() and wav_out.stat().st_size > 1000
 
+
+def test_procedural_pipe_and_capcut_word_limit(tmp_path: Path) -> None:
+    import edit_video
+
+    media = _make_synthetic_media(tmp_path)
+    seg_out = tmp_path / "proc_seg.mp4"
+    scene = {
+        "scene_number": 1,
+        "src_start_s": 0.0,
+        "src_end_s": 1.0,
+        "main_visual_type": "approved_image",
+        "main_visual_path": str(media["sci_img"]),
+        "pip_visible": False,
+        "procedural_spec": {"visual_kind": "neural_network_anim", "seed": 7},
+    }
+    out_spec = {"width": 640, "height": 360, "fps": 30.0, "video_codec": "libx264"}
+    pip_spec = {"width_ratio": 0.18, "position": "top-right", "margin_x_ratio": 0.03, "margin_y_ratio": 0.04}
+    res = edit_video.render_segment(
+        scene,
+        media["src_mp4"],
+        out_spec,
+        pip_spec,
+        tmp_path / "m.png",
+        tmp_path / "r.png",
+        seg_out,
+        exact_frames=30,
+    )
+    assert res.exists() and res.stat().st_size > 1000
+
+    # Verify CapCut max 4-5 words per caption cue
+    words = [
+        {"word": w, "out_start_s": i * 0.3, "out_end_s": (i + 1) * 0.3}
+        for i, w in enumerate("Inhale deeply through your nose and exhale completely through thinly pursed lips now".split())
+    ]
+    cues = generate_captions._group_words_into_lines(words, max_chars_per_line=22, max_lines=2, max_words_per_cue=4, hard_max_words=5)
+    assert all(len(c["plain_text"].split()) <= 5 for c in cues)
+
+

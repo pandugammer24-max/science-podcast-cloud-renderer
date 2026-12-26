@@ -108,6 +108,8 @@ def build_timeline(
                 "duration_s": dur,
                 "main_visual_type": sc.get("main_visual_type", "original_footage"),
                 "main_visual_path": sc.get("main_visual_path", ""),
+                "broll_src_start_s": sc.get("broll_src_start_s"),
+                "procedural_spec": sc.get("procedural_spec"),
                 "pip_visible": bool(sc.get("pip_visible", True)),
                 "pip_position": sc.get("pip_position", pip_cfg.get("position", "top-right")),
                 "pip_width_ratio": float(sc.get("pip_width_ratio", pip_cfg.get("width_ratio", 0.18))),

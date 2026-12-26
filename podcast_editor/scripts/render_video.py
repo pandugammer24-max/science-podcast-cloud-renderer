@@ -222,6 +222,14 @@ def dispatch_cloud_render(
                         r2.upload_file(Path(lp), rkey)
                         asset_map[lp] = rkey
                     asset_map[val] = asset_map[lp]
+            sec_img = (sc.get("procedural_spec") or {}).get("secondary_image_path", "")
+            if sec_img:
+                lp = str(Path(sec_img).resolve())
+                if lp not in asset_map:
+                    rkey = f"{job_prefix}/inputs/assets/{Path(lp).name}"
+                    r2.upload_file(Path(lp), rkey)
+                    asset_map[lp] = rkey
+                asset_map[sec_img] = asset_map[lp]
 
         bundle_manifest = {
             "job_id": job_id,
@@ -266,6 +274,15 @@ def dispatch_cloud_render(
                         gh.upload_staging_file_resumable(rel["id"], Path(lp), aname)
                         asset_map[lp] = aname
                     asset_map[val] = asset_map[lp]
+            sec_img = (sc.get("procedural_spec") or {}).get("secondary_image_path", "")
+            if sec_img:
+                lp = str(Path(sec_img).resolve())
+                if lp not in asset_map:
+                    safe_a = _re.sub(r"[^A-Za-z0-9._-]+", "_", Path(lp).name)
+                    aname = f"asset_{len(asset_map)}_{safe_a}"
+                    gh.upload_staging_file_resumable(rel["id"], Path(lp), aname)
+                    asset_map[lp] = aname
+                asset_map[sec_img] = asset_map[lp]
 
         bundle_manifest = {
             "job_id": job_id,

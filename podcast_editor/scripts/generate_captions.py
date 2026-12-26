@@ -62,28 +62,26 @@ def compute_caption_safe_box(
     return (mx, height - d - my, mx + d, height - my)
 
 
-def _group_words_into_lines(words: list[dict[str, Any]], max_chars_per_line: int, max_lines: int = 2) -> list[dict[str, Any]]:
-    """Group word-timed items into natural 1-2 line documentary captions."""
-    max_total = max_chars_per_line * max_lines
+def _group_words_into_lines(
+    words: list[dict[str, Any]],
+    max_chars_per_line: int,
+    max_lines: int = 2,
+    max_words_per_cue: int = 4,
+    hard_max_words: int = 5,
+) -> list[dict[str, Any]]:
+    """Group word-timed items into punchy CapCut-style 4-to-5-word captions."""
     cues: list[dict[str, Any]] = []
     buf: list[dict[str, Any]] = []
-    cur_len = 0
 
     for w in words:
         txt = w["word"].strip()
         if not txt:
             continue
-        if buf and (cur_len + len(txt) + 1 > max_total or (txt.endswith((".", "!", "?")) and cur_len >= max_chars_per_line * 0.6)):
-            if txt.endswith((".", "!", "?")) and cur_len + len(txt) + 1 <= max_total:
-                buf.append(w)
-                cues.append(_finalize_cue(buf, max_chars_per_line))
-                buf, cur_len = [], 0
-                continue
+        buf.append(w)
+        ends_sentence = txt.endswith((".", "!", "?", ","))
+        if len(buf) >= hard_max_words or (len(buf) >= max_words_per_cue and (ends_sentence or len(" ".join(x["word"].strip() for x in buf)) >= max_chars_per_line)) or (ends_sentence and len(buf) >= 2):
             cues.append(_finalize_cue(buf, max_chars_per_line))
-            buf, cur_len = [w], len(txt)
-        else:
-            buf.append(w)
-            cur_len += len(txt) + (1 if buf else 0)
+            buf = []
 
     if buf:
         cues.append(_finalize_cue(buf, max_chars_per_line))
@@ -93,37 +91,40 @@ def _group_words_into_lines(words: list[dict[str, Any]], max_chars_per_line: int
 def _finalize_cue(buf: list[dict[str, Any]], max_chars_per_line: int) -> dict[str, Any]:
     tokens = [w["word"].strip() for w in buf if w["word"].strip()]
     full = " ".join(tokens)
-    if len(full) <= max_chars_per_line:
+    if len(full) <= max_chars_per_line or len(tokens) <= 2:
         lines = [full]
     else:
-        mid = len(full) // 2
-        split_at = full.rfind(" ", 0, max_chars_per_line + 1)
-        best = full.find(" ", max(1, mid - 8))
-        idx = best if (best != -1 and best <= max_chars_per_line) else split_at
-        if idx <= 0:
-            lines = [full]
-        else:
-            lines = [full[:idx].strip(), full[idx + 1 :].strip()]
+        mid_tok = (len(tokens) + 1) // 2
+        lines = [" ".join(tokens[:mid_tok]), " ".join(tokens[mid_tok:])]
 
     return {
         "start_s": float(buf[0]["out_start_s"]),
-        "end_s": max(float(buf[-1]["out_end_s"]), float(buf[0]["out_start_s"]) + 0.4),
+        "end_s": max(float(buf[-1]["out_end_s"]), float(buf[0]["out_start_s"]) + 0.35),
         "plain_text": "\n".join(lines),
     }
 
 
 def _highlight_keywords_ass(text: str, keywords: list[str], highlight_hex: str, primary_hex: str) -> str:
-    """Highlight scientific keywords in warm amber/yellow using ASS color override tags."""
+    """Apply CapCut-style subtle pop-in and warm yellow emphasis on key words."""
     h = highlight_hex.lstrip("#")
     p = primary_hex.lstrip("#")
     hl_bgr = f"&H{h[4:6]}{h[2:4]}{h[0:2]}&"
     pr_bgr = f"&H{p[4:6]}{p[2:4]}{p[0:2]}&"
 
     out = text.replace("\n", "\\N")
+    matched = False
     for kw in sorted(keywords, key=len, reverse=True):
         pattern = re.compile(r"\b(" + re.escape(kw) + r")\b", re.IGNORECASE)
-        out = pattern.sub(rf"{{\\c{hl_bgr}}}\1{{\\c{pr_bgr}}}", out)
-    return out
+        if pattern.search(out):
+            matched = True
+            out = pattern.sub(rf"{{\\c{hl_bgr}}}\1{{\\c{pr_bgr}}}", out)
+    # If no scientific keyword in this 4-word chunk, emphasize the final impactful word in warm yellow
+    if not matched:
+        parts = out.rsplit(" ", 1)
+        if len(parts) == 2 and len(parts[1]) >= 3:
+            out = f"{parts[0]} {{\\c{hl_bgr}}}{parts[1]}{{\\c{pr_bgr}}}"
+    # Subtle smooth CapCut pop-in (108% -> 100% over 90ms)
+    return rf"{{\fscx108\fscy108\t(0,90,\fscx100\fscy100)}}{out}"
 
 
 def generate_captions(
@@ -172,8 +173,10 @@ def generate_captions(
 
     cues = _group_words_into_lines(
         mapped_words,
-        int(cfg.get("max_chars_per_line", 38)),
+        int(cfg.get("max_chars_per_line", 22)),
         int(cfg.get("max_lines", 2)),
+        int(cfg.get("max_words_per_cue", 4)),
+        int(cfg.get("hard_max_words", 5)),
     )
 
     # Ensure zero overlap with bottom-positioned PiP if user ever chooses bottom PiP
