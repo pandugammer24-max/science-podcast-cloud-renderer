@@ -6,8 +6,9 @@ import argparse
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
+from PIL import ImageFont
 import pysubs2
 
 from common import (
@@ -63,64 +64,140 @@ def compute_caption_safe_box(
 
 
 CAPTION_STYLE_PRESETS: dict[str, dict[str, Any]] = {
-    "capcut_classic_yellow": {
-        "style_name": "CAPCUT_CLASSIC_YELLOW_POP",
+    "capcut_cyan_pop": {
+        "preset_key": "capcut_cyan_pop",
+        "style_name": "CAPCUT_ELECTRIC_CYAN_POP",
         "font_name": "DejaVu Sans",
         "font_size_1080p": 64,
         "bold": True,
         "primary_color_hex": "#FFFFFF",
-        "highlight_color_hex": "#FFD60A",
-        "outline_color_hex": "#000000",
-        "back_color_hex": "#000000",
+        "highlight_color_hex": "#00E5FF",
+        "outline_color_hex": "#090E17",
+        "back_color_hex": "#090E17",
         "back_opacity": 0.0,
         "borderstyle": 1,
-        "outline_width": 4.5,
+        "outline_width": 4.0,
         "shadow_depth": 3.0,
+        "badge_color_hex": "",
         "max_lines": 1,
         "max_words_per_cue": 4,
         "hard_max_words": 4,
         "max_chars_per_line": 28,
         "margin_v_1080p": 95,
+        "title_case": True,
     },
-    "capcut_clean_pill": {
-        "style_name": "CAPCUT_CLEAN_DOCUMENTARY_PILL",
+    "capcut_mint_glass": {
+        "preset_key": "capcut_mint_glass",
+        "style_name": "CAPCUT_MINT_FROSTED_PILL",
         "font_name": "DejaVu Sans",
         "font_size_1080p": 56,
         "bold": True,
-        "primary_color_hex": "#FFFFFF",
-        "highlight_color_hex": "#F5B041",
-        "outline_color_hex": "#0B0F19",
-        "back_color_hex": "#0B0F19",
-        "back_opacity": 0.65,
+        "primary_color_hex": "#F8FAFC",
+        "highlight_color_hex": "#34D399",
+        "outline_color_hex": "#0B1220",
+        "back_color_hex": "#0B1220",
+        "back_opacity": 0.78,
         "borderstyle": 4,
-        "outline_width": 2.0,
+        "outline_width": 1.5,
         "shadow_depth": 2.0,
+        "badge_color_hex": "",
         "max_lines": 1,
         "max_words_per_cue": 4,
         "hard_max_words": 4,
         "max_chars_per_line": 28,
         "margin_v_1080p": 95,
+        "title_case": True,
     },
-    "capcut_amber_glow": {
-        "style_name": "CAPCUT_HIGHLIGHT_AMBER_GLOW",
+    "capcut_cobalt_badge": {
+        "preset_key": "capcut_cobalt_badge",
+        "style_name": "CAPCUT_COBALT_ACTIVE_BADGE",
         "font_name": "DejaVu Sans",
-        "font_size_1080p": 64,
+        "font_size_1080p": 60,
         "bold": True,
         "primary_color_hex": "#FFFFFF",
-        "highlight_color_hex": "#FF9F1C",
-        "outline_color_hex": "#0F172A",
-        "back_color_hex": "#0F172A",
+        "highlight_color_hex": "#FFFFFF",
+        "outline_color_hex": "#090E17",
+        "back_color_hex": "#090E17",
         "back_opacity": 0.0,
         "borderstyle": 1,
-        "outline_width": 5.0,
-        "shadow_depth": 5.0,
+        "outline_width": 3.5,
+        "shadow_depth": 2.5,
+        "badge_color_hex": "#2563EB",
         "max_lines": 1,
         "max_words_per_cue": 4,
         "hard_max_words": 4,
         "max_chars_per_line": 28,
         "margin_v_1080p": 95,
+        "title_case": True,
     },
 }
+
+
+def format_smart_title_case(text: str) -> str:
+    """Capitalize the first letter of each word (e.g. 'Relax Your Nervous System') while preserving apostrophes & acronyms."""
+    out_words: list[str] = []
+    for tok in text.split(" "):
+        if not tok:
+            out_words.append(tok)
+            continue
+        if len(tok) >= 2 and tok.isupper():
+            out_words.append(tok)
+            continue
+        parts = tok.split("-")
+        formatted_parts: list[str] = []
+        for part in parts:
+            chars = list(part)
+            for idx, ch in enumerate(chars):
+                if ch.isalpha():
+                    chars[idx] = ch.upper()
+                    for j in range(idx + 1, len(chars)):
+                        if chars[j].isalpha():
+                            chars[j] = chars[j].lower()
+                    break
+            formatted_parts.append("".join(chars))
+        out_words.append("-".join(formatted_parts))
+    return " ".join(out_words)
+
+
+def load_caption_font(size_px: int = 24) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load crisp geometric bold sans-serif matching Ubuntu libass (DejaVu Sans) and Windows fallback."""
+    for candidate in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+    ):
+        if Path(candidate).exists():
+            try:
+                return ImageFont.truetype(candidate, size=size_px)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def find_single_highlight_span(text: str, keywords: list[str]) -> Optional[tuple[int, int]]:
+    """
+    Pick AT MOST ONE focal scientific phrase or content word per cue so captions remain
+    clean pure white with one crisp accented highlight instead of multi-word visual noise.
+    """
+    clean_text = text.replace("\n", " ")
+    matches: list[tuple[int, int, int]] = []
+    for kw in keywords:
+        kw_s = kw.strip()
+        if not kw_s:
+            continue
+        pat = re.compile(r"\b" + re.escape(kw_s) + r"\b", re.IGNORECASE)
+        for m in pat.finditer(clean_text):
+            matches.append((m.end() - m.start(), m.start(), m.end()))
+    if matches:
+        # Longest compound scientific keyword wins (e.g. 'nervous system' over 'relax')
+        matches.sort(key=lambda t: (-t[0], t[1]))
+        _, s, e = matches[0]
+        return (s, e)
+
+    # Fallback: highlight the final substantial word (>= 4 letters)
+    for m in reversed(list(re.finditer(r"\b[A-Za-z]{4,}\b", clean_text))):
+        return (m.start(), m.end())
+    return None
 
 
 def _group_words_into_lines(
@@ -170,26 +247,37 @@ def _finalize_cue(buf: list[dict[str, Any]], max_chars_per_line: int, max_lines:
     }
 
 
-def _highlight_keywords_ass(text: str, keywords: list[str], highlight_hex: str, primary_hex: str) -> str:
-    """Apply CapCut-style subtle pop-in and warm yellow emphasis on key words."""
-    h = highlight_hex.lstrip("#")
-    p = primary_hex.lstrip("#")
-    hl_bgr = f"&H{h[4:6]}{h[2:4]}{h[0:2]}&"
-    pr_bgr = f"&H{p[4:6]}{p[2:4]}{p[0:2]}&"
+def _ass_bgr_tag(hex_color: str) -> str:
+    h = hex_color.lstrip("#")
+    return f"&H{h[4:6]}{h[2:4]}{h[0:2]}&"
 
+
+def _ass_rounded_rect_path(x0: float, y0: float, x1: float, y1: float, radius: float) -> str:
+    """Return ASS vector drawing commands (\\p1) for a smooth rounded rectangle."""
+    r = min(radius, (x1 - x0) * 0.45, (y1 - y0) * 0.45)
+    c = 0.55228475 * r
+    return (
+        f"m {x0 + r:.1f} {y0:.1f} "
+        f"l {x1 - r:.1f} {y0:.1f} "
+        f"b {x1 - r + c:.1f} {y0:.1f} {x1:.1f} {y0 + r - c:.1f} {x1:.1f} {y0 + r:.1f} "
+        f"l {x1:.1f} {y1 - r:.1f} "
+        f"b {x1:.1f} {y1 - r + c:.1f} {x1 - r + c:.1f} {y1:.1f} {x1 - r:.1f} {y1:.1f} "
+        f"l {x0 + r:.1f} {y1:.1f} "
+        f"b {x0 + r - c:.1f} {y1:.1f} {x0:.1f} {y1 - r + c:.1f} {x0:.1f} {y1 - r:.1f} "
+        f"l {x0:.1f} {y0 + r:.1f} "
+        f"b {x0:.1f} {y0 + r - c:.1f} {x0 + r - c:.1f} {y0:.1f} {x0 + r:.1f} {y0:.1f}"
+    )
+
+
+def _highlight_keywords_ass(text: str, keywords: list[str], highlight_hex: str, primary_hex: str) -> str:
+    """Apply CapCut-style subtle pop-in and highlight ONLY the single focal scientific term."""
+    hl_bgr = _ass_bgr_tag(highlight_hex)
+    pr_bgr = _ass_bgr_tag(primary_hex)
     out = text.replace("\n", "\\N")
-    matched = False
-    for kw in sorted(keywords, key=len, reverse=True):
-        pattern = re.compile(r"\b(" + re.escape(kw) + r")\b", re.IGNORECASE)
-        if pattern.search(out):
-            matched = True
-            out = pattern.sub(rf"{{\\c{hl_bgr}}}\1{{\\c{pr_bgr}}}", out)
-    # If no scientific keyword in this 4-word chunk, emphasize the final impactful word in warm yellow
-    if not matched:
-        parts = out.rsplit(" ", 1)
-        if len(parts) == 2 and len(parts[1]) >= 3:
-            out = f"{parts[0]} {{\\c{hl_bgr}}}{parts[1]}{{\\c{pr_bgr}}}"
-    # Subtle smooth CapCut pop-in (108% -> 100% over 90ms)
+    span = find_single_highlight_span(out.replace("\\N", " "), keywords)
+    if span is not None:
+        s, e = span
+        out = f"{out[:s]}{{\\c{hl_bgr}}}{out[s:e]}{{\\c{pr_bgr}}}{out[e:]}"
     return rf"{{\fscx108\fscy108\t(0,90,\fscx100\fscy100)}}{out}"
 
 
@@ -281,15 +369,66 @@ def generate_captions(
     subs_ass.styles["Default"] = style
 
     keywords = cfg.get("scientific_keywords", [])
-    hl_hex = cfg.get("highlight_color_hex", "#F5B041")
+    hl_hex = cfg.get("highlight_color_hex", "#00E5FF")
     pr_hex = cfg.get("primary_color_hex", "#FFFFFF")
+    badge_hex = str(cfg.get("badge_color_hex") or "").strip()
+
+    if badge_hex:
+        badge_style = pysubs2.SSAStyle(
+            fontname=style.fontname,
+            fontsize=style.fontsize,
+            bold=True,
+            primarycolor=_hex_to_ass_bgr(badge_hex, 12),
+            outlinecolor=_hex_to_ass_bgr(badge_hex, 12),
+            backcolor=_hex_to_ass_bgr(badge_hex, 255),
+            borderstyle=1,
+            outline=0.0,
+            shadow=0.0,
+            alignment=pysubs2.Alignment.TOP_LEFT,
+            marginv=0,
+            marginl=0,
+            marginr=0,
+        )
+        subs_ass.styles["Badge"] = badge_style
+        badge_font = load_caption_font(int(style.fontsize))
+        y_bottom = H - margin_v
 
     for cue in cues:
         start_ms = int(round(cue["start_s"] * 1000))
         end_ms = int(round(cue["end_s"] * 1000))
+        plain = cue["plain_text"].replace("\n", " ")
+        display_text = format_smart_title_case(plain) if cfg.get("title_case", True) else plain
         subs_plain.append(pysubs2.SSAEvent(start=start_ms, end=end_ms, text=cue["plain_text"].replace("\n", "\\N")))
-        styled_txt = _highlight_keywords_ass(cue["plain_text"], keywords, hl_hex, pr_hex)
-        subs_ass.append(pysubs2.SSAEvent(start=start_ms, end=end_ms, text=styled_txt))
+
+        if badge_hex:
+            span = find_single_highlight_span(display_text, keywords)
+            if span is not None:
+                from PIL import Image, ImageDraw
+                tmp_d = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+                total_w = float(tmp_d.textlength(display_text, font=badge_font))
+                prefix_w = float(tmp_d.textlength(display_text[:span[0]], font=badge_font))
+                hi_w = float(tmp_d.textlength(display_text[span[0]:span[1]], font=badge_font))
+                space_w = float(tmp_d.textlength(" ", font=badge_font))
+                x_left = (W - total_w) * 0.5
+                y_top = float(y_bottom) - float(style.fontsize) * 0.96
+                pad_x = min(space_w * 0.58, max(8.0, float(style.fontsize) * 0.18)) if span[0] > 0 else max(12.0, float(style.fontsize) * 0.24)
+                pad_y = max(8.0, float(style.fontsize) * 0.18)
+                bx0 = x_left + prefix_w - pad_x
+                bx1 = x_left + prefix_w + hi_w + max(12.0, float(style.fontsize) * 0.22)
+                by0 = y_top - pad_y * 0.65
+                by1 = float(y_bottom) + pad_y
+                vec = _ass_rounded_rect_path(bx0, by0, bx1, by1, radius=max(10.0, float(style.fontsize) * 0.22))
+                subs_ass.append(
+                    pysubs2.SSAEvent(
+                        start=start_ms,
+                        end=end_ms,
+                        layer=0,
+                        style="Badge",
+                        text=rf"{{\an7\pos(0,0)\p1\bord0\shad0\1c{_ass_bgr_tag(badge_hex)}}}{vec}",
+                    )
+                )
+        styled_txt = _highlight_keywords_ass(display_text, keywords, hl_hex, pr_hex)
+        subs_ass.append(pysubs2.SSAEvent(start=start_ms, end=end_ms, layer=1, style="Default", text=styled_txt))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     srt_path = out_dir / "captions.srt"

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from common import (
     ASSETS_DIR,
@@ -29,6 +29,12 @@ from common import (
     run_subprocess,
     save_json,
     utc_now_iso,
+)
+from generate_captions import (
+    CAPTION_STYLE_PRESETS,
+    find_single_highlight_span,
+    format_smart_title_case,
+    load_caption_font,
 )
 
 logger = get_logger("generate_storyboard")
@@ -56,19 +62,9 @@ def _extract_frame(video_path: Path, timestamp_s: float, out_jpg: Path, width: i
     return out_jpg if proc.returncode == 0 and out_jpg.exists() else None
 
 
-def _load_preview_font(size: int = 20) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for candidate in (
-        "C:/Windows/Fonts/ariblk.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ):
-        if Path(candidate).exists():
-            try:
-                return ImageFont.truetype(candidate, size=size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+def _hex_rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
+    h = hex_color.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
 
 
 def _wrap_two_lines(text: str, max_chars: int = 28) -> list[str]:
@@ -84,73 +80,86 @@ def _draw_capcut_caption_on_rgba(
     bg: Image.Image,
     caption_text: str,
     font_px: int = 21,
-    style_preset: str = "capcut_classic_yellow",
+    style_preset: Optional[str] = None,
 ) -> Image.Image:
-    """Draw single-line CapCut-style caption in one of the 3 selectable presets."""
+    """Draw single-line CapCut-style caption in one of the 3 clean high-contrast presets."""
     if not caption_text:
         return bg
     W, H = bg.size
-    font = _load_preview_font(font_px)
+    cfg = load_caption_settings()
+    preset_key = style_preset or cfg.get("preset_key", "capcut_cyan_pop")
+    preset = CAPTION_STYLE_PRESETS.get(preset_key, CAPTION_STYLE_PRESETS["capcut_cyan_pop"])
+
+    font = load_caption_font(font_px)
     lines = _wrap_two_lines(caption_text, max_chars=30)
     if not lines:
         return bg
     ln = lines[0]
+    if cfg.get("title_case", True):
+        ln = format_smart_title_case(ln)
     cap_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     dc = ImageDraw.Draw(cap_ov)
-    kws = {part for kw in load_caption_settings().get("scientific_keywords", []) for part in kw.lower().split() if len(part) >= 4}
-    y_pos = H - int(H * 0.14)
+    kws = cfg.get("scientific_keywords", [])
+    y_pos = H - int(H * 0.145)
 
-    words = ln.split(" ")
     total_w = dc.textlength(ln, font=font)
-    cur_x = (W - total_w) / 2.0
+    start_x = (W - total_w) / 2.0
+    line_box = dc.textbbox((start_x, y_pos), ln, font=font, anchor="la")
 
-    if style_preset == "capcut_clean_pill":
-        pad_x = int(font_px * 0.7)
-        pad_y = int(font_px * 0.35)
+    pr_col = _hex_rgba(preset["primary_color_hex"], 255)
+    hi_col = _hex_rgba(preset["highlight_color_hex"], 255)
+    stroke_col = _hex_rgba(preset["outline_color_hex"], 245)
+    badge_hex = str(preset.get("badge_color_hex") or "").strip()
+
+    if preset_key == "capcut_mint_glass" or float(preset.get("back_opacity", 0.0)) > 0:
+        pad_x = max(12, int(font_px * 0.55))
+        pad_y = max(6, int(font_px * 0.28))
+        bg_col = _hex_rgba(preset["back_color_hex"], 205)
         dc.rounded_rectangle(
-            (cur_x - pad_x, y_pos - pad_y, cur_x + total_w + pad_x, y_pos + font_px + pad_y),
-            radius=10,
-            fill=(11, 15, 25, 175),
+            (line_box[0] - pad_x, line_box[1] - pad_y, line_box[2] + pad_x, line_box[3] + pad_y),
+            radius=max(8, int(font_px * 0.32)),
+            fill=bg_col,
+            outline=(148, 163, 184, 75),
+            width=max(1, font_px // 26),
         )
-        hi_col = (245, 176, 65, 255)
-        stroke_col = (11, 15, 25, 220)
-        sw = max(1, font_px // 11)
-    elif style_preset == "capcut_amber_glow":
-        hi_col = (255, 159, 28, 255)
-        stroke_col = (15, 23, 42, 255)
-        sw = max(2, font_px // 6)
-    else:  # capcut_classic_yellow
-        hi_col = (255, 214, 10, 255)
-        stroke_col = (0, 0, 0, 255)
-        sw = max(2, font_px // 6)
+        sw = max(1, font_px // 14)
+    else:
+        sw = max(2, int(round(font_px * 0.11)))
 
-    any_kw = any(re.sub(r"[^a-z]", "", w.lower()) in kws for w in words)
-    for w_i, tok in enumerate(words):
-        clean = re.sub(r"[^a-z]", "", tok.lower())
-        is_hi = (clean in kws) or (not any_kw and w_i == len(words) - 1 and len(clean) >= 3)
-        col = hi_col if is_hi else (255, 255, 255, 255)
-        piece = tok + (" " if w_i < len(words) - 1 else "")
-        if style_preset == "capcut_amber_glow" and is_hi:
-            # High-visibility CapCut active-word highlight pill behind key word
-            pw = dc.textlength(tok, font=font)
-            dc.rounded_rectangle(
-                (cur_x - 6, y_pos - 4, cur_x + pw + 6, y_pos + font_px + 4),
-                radius=6,
-                fill=(255, 159, 28, 240),
-            )
-            col = (10, 14, 24, 255)
-            dc.text((cur_x, y_pos), piece, font=font, fill=col, anchor="la")
-        else:
-            dc.text(
-                (cur_x, y_pos),
-                piece,
-                font=font,
-                fill=col,
-                anchor="la",
-                stroke_width=sw,
-                stroke_fill=stroke_col,
-            )
-        cur_x += dc.textlength(piece, font=font)
+    span = find_single_highlight_span(ln, kws)
+    if span is None:
+        dc.text((start_x, y_pos), ln, font=font, fill=pr_col, anchor="la", stroke_width=sw, stroke_fill=stroke_col)
+        return Image.alpha_composite(bg, cap_ov)
+
+    prefix = ln[: span[0]]
+    focus = ln[span[0] : span[1]]
+    suffix = ln[span[1] :]
+    prefix_w = dc.textlength(prefix, font=font) if prefix else 0.0
+    focus_x = start_x + prefix_w
+    focus_w = dc.textlength(focus, font=font)
+
+    if badge_hex:
+        space_w = dc.textlength(" ", font=font)
+        pad_x_l = min(space_w * 0.52, max(6, int(font_px * 0.18))) if prefix else max(10, int(font_px * 0.28))
+        pad_x_r = min(space_w * 0.52, max(6, int(font_px * 0.18))) if suffix else max(10, int(font_px * 0.28))
+        pad_y = max(6, int(font_px * 0.24))
+        dc.rounded_rectangle(
+            (focus_x - pad_x_l, line_box[1] - pad_y, focus_x + focus_w + pad_x_r, line_box[3] + pad_y),
+            radius=max(7, int(font_px * 0.26)),
+            fill=_hex_rgba(badge_hex, 245),
+        )
+
+    if prefix:
+        dc.text((start_x, y_pos), prefix, font=font, fill=pr_col, anchor="la", stroke_width=sw, stroke_fill=stroke_col)
+    if badge_hex:
+        # Clean bold white inside Cobalt Blue pill without heavy black stroke
+        dc.text((focus_x, y_pos), focus, font=font, fill=hi_col, anchor="la")
+    else:
+        dc.text((focus_x, y_pos), focus, font=font, fill=hi_col, anchor="la", stroke_width=sw, stroke_fill=stroke_col)
+    if suffix:
+        suf_x = focus_x + focus_w
+        dc.text((suf_x, y_pos), suffix, font=font, fill=pr_col, anchor="la", stroke_width=sw, stroke_fill=stroke_col)
+
     return Image.alpha_composite(bg, cap_ov)
 
 

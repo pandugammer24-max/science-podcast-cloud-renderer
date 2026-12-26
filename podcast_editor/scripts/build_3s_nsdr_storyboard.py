@@ -20,6 +20,7 @@ from common import (
     save_json,
     utc_now_iso,
 )
+from generate_captions import format_smart_title_case
 from generate_storyboard import _extract_frame, compose_animated_webp_preview, render_html_storyboard
 
 logger = get_logger("build_3s_nsdr_storyboard")
@@ -310,7 +311,7 @@ def build_unique_3s_storyboard(
             "pip_width_ratio": 0.18,
             "pip_crop_center_norm": [0.5, 0.38],
             "pip_face_ok": False,
-            "caption_preview": " ".join(excerpt.split()[:4]),
+            "caption_preview": format_smart_title_case(" ".join(excerpt.split()[:4])),
             "music_mood": mood,
             "music_file": music_file,
             "sfx_file": sfx_file,
