@@ -170,9 +170,9 @@ def mix_final_audio(
     else:
         # Render each music section and join with smooth acrossfade
         section_wavs: list[Path] = []
-        cf = float(music_cfg.get("crossfade_s", 1.5))
+        cf = min(1.0, float(music_cfg.get("crossfade_s", 1.5)))
         for i, sp in enumerate(music_spans):
-            dur_sp = max(0.5, sp["end_s"] - sp["start_s"] + (cf if i < len(music_spans) - 1 else 0.0))
+            dur_sp = max(1.5, sp["end_s"] - sp["start_s"] + (cf if i < len(music_spans) - 1 else 0.0))
             sec_w = work_dir / f"bgm_sec_{i:03d}.wav"
             run_subprocess(
                 [
@@ -202,12 +202,15 @@ def mix_final_audio(
         prev = "[0:a]"
         for i in range(1, len(section_wavs)):
             out_lbl = f"[m{i}]" if i < len(section_wavs) - 1 else "[bgm_cat]"
-            fc.append(f"{prev}[{i}:a]acrossfade=d={min(cf, 1.0):.2f}:c1=tri:c2=tri{out_lbl}")
+            fc.append(f"{prev}[{i}:a]acrossfade=d={cf:.2f}:c1=tri:c2=tri{out_lbl}")
             prev = out_lbl
+        fc.append(f"{prev}afade=t=in:st=0:d=1.2,afade=t=out:st={max(0.0, total_dur - 1.5):.3f}:d=1.5[bgm_out]")
         cmd.extend(
             [
                 "-filter_complex",
                 ";".join(fc),
+                "-map",
+                "[bgm_out]",
                 "-t",
                 f"{total_dur:.3f}",
                 "-ar",

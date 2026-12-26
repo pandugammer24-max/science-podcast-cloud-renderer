@@ -362,3 +362,41 @@ def test_procedural_pipe_and_capcut_word_limit(tmp_path: Path) -> None:
     assert all(len(c["plain_text"].split()) <= 5 for c in cues)
 
 
+def test_multi_section_bgm_crossfade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify multi-track music acrossfade filtergraph binds [-map [bgm_out]] cleanly in FFmpeg."""
+    media = _make_synthetic_media(tmp_path)
+    assets_dir = tmp_path / "assets"
+    (assets_dir / "music").mkdir(parents=True)
+    (assets_dir / "sfx").mkdir(parents=True)
+    bgm2 = assets_dir / "music" / "bgm2.wav"
+    bgm2.write_bytes(media["bgm_wav"].read_bytes())
+    common.save_json(
+        assets_dir / "music" / "manifest.json",
+        {
+            "tracks": [
+                {"file_path": str(media["bgm_wav"]), "rights_confirmed": True},
+                {"file_path": str(bgm2), "rights_confirmed": True},
+            ]
+        },
+    )
+    common.save_json(assets_dir / "sfx" / "manifest.json", {"effects": [{"file_path": str(media["sfx_wav"]), "rights_confirmed": True}]})
+    monkeypatch.setattr(process_audio, "ASSETS_DIR", assets_dir)
+
+    raw_voice = tmp_path / "voice.wav"
+    common.run_subprocess([common.find_binary("ffmpeg"), "-y", "-i", str(media["src_mp4"]), "-vn", "-ac", "2", "-ar", "48000", "-t", "5", str(raw_voice)])
+    tl_path = tmp_path / "timeline.json"
+    common.save_json(
+        tl_path,
+        {
+            "total_duration_s": 5.0,
+            "scenes": [
+                {"scene_number": 1, "out_start_s": 0.0, "out_end_s": 2.5, "music_file": str(media["bgm_wav"]), "sfx_file": ""},
+                {"scene_number": 2, "out_start_s": 2.5, "out_end_s": 5.0, "music_file": str(bgm2), "sfx_file": str(media["sfx_wav"])},
+            ],
+        },
+    )
+    res = process_audio.mix_final_audio(raw_voice, timeline_path=tl_path, work_dir=tmp_path / "work")
+    assert Path(res["mixed_audio_wav"]).exists() and res["music_sections"] == 2
+
+
+
