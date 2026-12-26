@@ -191,9 +191,9 @@ def run_cloud_render(
     else:
         assert gh is not None and staging_release_id is not None
         assets = {a["name"]: a["id"] for a in gh.list_staging_assets(staging_release_id)}
-        gh.download_staging_asset(assets["bundle_manifest.json"], bundle_path)
-        gh.download_staging_asset(assets["storyboard.json"], sb_path)
-        gh.download_staging_asset(assets["transcript.json"], tr_path)
+        _download_github_asset_or_chunks(gh, assets, "bundle_manifest.json", bundle_path)
+        _download_github_asset_or_chunks(gh, assets, "storyboard.json", sb_path)
+        _download_github_asset_or_chunks(gh, assets, "transcript.json", tr_path)
         bundle = load_json(bundle_path)
         asset_map = bundle.get("asset_map", {})
         local_map = {}

@@ -436,9 +436,21 @@ class GitHubCloudClient:
         return {"chunked": True, "parts": n_parts, "total_size": total_size, "manifest": manifest_name}
 
     def list_staging_assets(self, release_id: int) -> list[dict[str, Any]]:
-        r = self.session.get(f"{GITHUB_API}/repos/{self.owner}/{self.repo}/releases/{release_id}/assets", timeout=30)
-        r.raise_for_status()
-        return r.json()
+        all_assets: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            r = self.session.get(
+                f"{GITHUB_API}/repos/{self.owner}/{self.repo}/releases/{release_id}/assets",
+                params={"per_page": 100, "page": page},
+                timeout=30,
+            )
+            r.raise_for_status()
+            batch = r.json()
+            all_assets.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        return all_assets
 
     def download_staging_asset(self, asset_id: int, dest_path: Path) -> Path:
         dest_path = Path(dest_path).resolve()
