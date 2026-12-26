@@ -359,31 +359,28 @@ class GitHubCloudClient:
     def upload_staging_asset(self, release_id: int, local_path: Path, asset_name: Optional[str] = None) -> dict[str, Any]:
         local_path = Path(local_path).resolve()
         name = asset_name or local_path.name
-        upload_url = f"https://uploads.github.com/repos/{self.owner}/{self.repo}/releases/{release_id}/assets"
-        headers = {"Content-Type": "application/octet-stream"}
-        with local_path.open("rb") as fh:
-            r = self.session.post(
-                upload_url,
-                params={"name": name},
-                headers=headers,
-                data=fh,
-                timeout=600,
-            )
-        r.raise_for_status()
-        return r.json()
+        return self.upload_staging_bytes(release_id, local_path.read_bytes(), name)
 
     def upload_staging_bytes(self, release_id: int, payload: bytes, asset_name: str) -> dict[str, Any]:
         upload_url = f"https://uploads.github.com/repos/{self.owner}/{self.repo}/releases/{release_id}/assets"
         headers = {"Content-Type": "application/octet-stream"}
-        r = self.session.post(
-            upload_url,
-            params={"name": asset_name},
-            headers=headers,
-            data=payload,
-            timeout=300,
-        )
-        r.raise_for_status()
-        return r.json()
+        for attempt in range(3):
+            try:
+                r = self.session.post(
+                    upload_url,
+                    params={"name": asset_name},
+                    headers=headers,
+                    data=payload,
+                    timeout=300,
+                )
+                r.raise_for_status()
+                return r.json()
+            except Exception as exc:
+                if attempt == 2:
+                    raise
+                logger.warning("Staging upload retry %d/3 for %s (%s)", attempt + 1, asset_name, exc)
+                time.sleep(2 * (attempt + 1))
+        raise RuntimeError(f"Staging upload failed for {asset_name}")
 
     def upload_staging_file_resumable(
         self,
