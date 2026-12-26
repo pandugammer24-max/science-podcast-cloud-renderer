@@ -71,52 +71,86 @@ def _load_preview_font(size: int = 20) -> ImageFont.FreeTypeFont | ImageFont.Ima
     return ImageFont.load_default()
 
 
-def _wrap_two_lines(text: str, max_chars: int = 22) -> list[str]:
-    """Limit CapCut-style preview captions strictly to 4-5 concise words."""
-    words = text.split()[:5]
-    if len(words) > 4 and len(" ".join(words)) > max_chars:
-        words = words[:4]
+def _wrap_two_lines(text: str, max_chars: int = 28) -> list[str]:
+    """Keep single-line CapCut preview captions strictly to 1 crisp line (3-4 words)."""
+    words = text.split()[:4]
+    while len(words) > 2 and len(" ".join(words)) > max_chars:
+        words.pop()
     full = " ".join(words)
-    if len(full) <= max_chars or len(words) <= 2:
-        return [full] if full else []
-    mid = (len(words) + 1) // 2
-    return [" ".join(words[:mid]), " ".join(words[mid:])]
+    return [full] if full else []
 
 
-def _draw_capcut_caption_on_rgba(bg: Image.Image, caption_text: str, font_px: int = 21) -> Image.Image:
-    """Draw CapCut-style 4-5 word bold white + warm yellow stroke caption (no bulky dark box)."""
+def _draw_capcut_caption_on_rgba(
+    bg: Image.Image,
+    caption_text: str,
+    font_px: int = 21,
+    style_preset: str = "capcut_classic_yellow",
+) -> Image.Image:
+    """Draw single-line CapCut-style caption in one of the 3 selectable presets."""
     if not caption_text:
         return bg
     W, H = bg.size
     font = _load_preview_font(font_px)
-    lines = _wrap_two_lines(caption_text, max_chars=24)
+    lines = _wrap_two_lines(caption_text, max_chars=30)
     if not lines:
         return bg
+    ln = lines[0]
     cap_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     dc = ImageDraw.Draw(cap_ov)
     kws = {part for kw in load_caption_settings().get("scientific_keywords", []) for part in kw.lower().split() if len(part) >= 4}
-    line_step = int(font_px * 1.25)
-    y_start = H - int(H * 0.14) - (len(lines) - 1) * line_step
-    for idx, ln in enumerate(lines):
-        words = ln.split(" ")
-        total_w = dc.textlength(ln, font=font)
-        cur_x = (W - total_w) / 2.0
-        any_kw = any(re.sub(r"[^a-z]", "", w.lower()) in kws for w in words)
-        for w_i, tok in enumerate(words):
-            clean = re.sub(r"[^a-z]", "", tok.lower())
-            is_hi = (clean in kws) or (not any_kw and w_i == len(words) - 1 and len(clean) >= 3)
-            col = (255, 214, 10, 255) if is_hi else (255, 255, 255, 255)
-            piece = tok + (" " if w_i < len(words) - 1 else "")
+    y_pos = H - int(H * 0.14)
+
+    words = ln.split(" ")
+    total_w = dc.textlength(ln, font=font)
+    cur_x = (W - total_w) / 2.0
+
+    if style_preset == "capcut_clean_pill":
+        pad_x = int(font_px * 0.7)
+        pad_y = int(font_px * 0.35)
+        dc.rounded_rectangle(
+            (cur_x - pad_x, y_pos - pad_y, cur_x + total_w + pad_x, y_pos + font_px + pad_y),
+            radius=10,
+            fill=(11, 15, 25, 175),
+        )
+        hi_col = (245, 176, 65, 255)
+        stroke_col = (11, 15, 25, 220)
+        sw = max(1, font_px // 11)
+    elif style_preset == "capcut_amber_glow":
+        hi_col = (255, 159, 28, 255)
+        stroke_col = (15, 23, 42, 255)
+        sw = max(2, font_px // 6)
+    else:  # capcut_classic_yellow
+        hi_col = (255, 214, 10, 255)
+        stroke_col = (0, 0, 0, 255)
+        sw = max(2, font_px // 6)
+
+    any_kw = any(re.sub(r"[^a-z]", "", w.lower()) in kws for w in words)
+    for w_i, tok in enumerate(words):
+        clean = re.sub(r"[^a-z]", "", tok.lower())
+        is_hi = (clean in kws) or (not any_kw and w_i == len(words) - 1 and len(clean) >= 3)
+        col = hi_col if is_hi else (255, 255, 255, 255)
+        piece = tok + (" " if w_i < len(words) - 1 else "")
+        if style_preset == "capcut_amber_glow" and is_hi:
+            # High-visibility CapCut active-word highlight pill behind key word
+            pw = dc.textlength(tok, font=font)
+            dc.rounded_rectangle(
+                (cur_x - 6, y_pos - 4, cur_x + pw + 6, y_pos + font_px + 4),
+                radius=6,
+                fill=(255, 159, 28, 240),
+            )
+            col = (10, 14, 24, 255)
+            dc.text((cur_x, y_pos), piece, font=font, fill=col, anchor="la")
+        else:
             dc.text(
-                (cur_x, y_start + idx * line_step),
+                (cur_x, y_pos),
                 piece,
                 font=font,
                 fill=col,
                 anchor="la",
-                stroke_width=max(2, font_px // 7),
-                stroke_fill=(0, 0, 0, 245),
+                stroke_width=sw,
+                stroke_fill=stroke_col,
             )
-            cur_x += dc.textlength(piece, font=font)
+        cur_x += dc.textlength(piece, font=font)
     return Image.alpha_composite(bg, cap_ov)
 
 

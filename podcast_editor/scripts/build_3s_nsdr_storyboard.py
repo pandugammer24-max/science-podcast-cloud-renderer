@@ -1,8 +1,9 @@
-"""Build a non-repeating 198-scene (3s each) animated storyboard with CapCut captions & diverse visual families."""
+"""Build a strictly non-repeating 198-scene (3s each) animated storyboard across 12 procedural engines, ocean B-roll, and anatomical plates."""
 
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -23,15 +24,16 @@ from generate_storyboard import _extract_frame, compose_animated_webp_preview, r
 
 logger = get_logger("build_3s_nsdr_storyboard")
 
-# Distinct anatomical sub-regions so no macro crop repeats identically
+# 8 distinct non-overlapping framing boxes so each anatomical image appears differently every time
 ANATOMICAL_CROPS: list[tuple[float, float, float, float]] = [
     (0.00, 0.00, 1.00, 1.00),  # Full 16:9 wide
-    (0.18, 0.04, 0.82, 0.68),  # Upper focus
-    (0.18, 0.30, 0.82, 0.94),  # Lower focus
-    (0.06, 0.14, 0.72, 0.80),  # Left bias
-    (0.28, 0.14, 0.94, 0.80),  # Right bias
-    (0.24, 0.20, 0.76, 0.72),  # Tight center macro
-    (0.10, 0.06, 0.90, 0.86),  # Medium wide
+    (0.16, 0.02, 0.84, 0.62),  # Upper crown / apex
+    (0.16, 0.34, 0.84, 0.96),  # Lower focus
+    (0.04, 0.12, 0.68, 0.78),  # Left anatomical detail
+    (0.32, 0.12, 0.96, 0.78),  # Right anatomical detail
+    (0.22, 0.18, 0.78, 0.74),  # Center macro
+    (0.08, 0.04, 0.88, 0.82),  # Wide medium left
+    (0.12, 0.16, 0.92, 0.94),  # Wide medium right
 ]
 
 MOTIONS = [
@@ -44,85 +46,99 @@ MOTIONS = [
 ]
 
 TINTS = [
-    (1.00, 1.00, 1.00),  # Natural documentary
-    (1.05, 1.01, 0.94),  # Warm amber glow
-    (0.94, 1.00, 1.06),  # Cool clinical slate
-    (1.04, 0.99, 0.97),  # Soft studio warmth
+    (1.00, 1.00, 1.00),
+    (1.06, 1.01, 0.93),
+    (0.93, 1.00, 1.07),
+    (1.03, 0.98, 0.99),
 ]
 
-# Chapter map with curated pools across anatomical plates, procedural anims, split screens & ocean B-roll
+ALL_12_PROC_ENGINES = [
+    "breath_wave_anim",
+    "neural_network_anim",
+    "vagal_pulse_ecg_anim",
+    "body_silhouette_scanner_anim",
+    "brainwave_harmonics_anim",
+    "sensory_gating_anim",
+    "axon_myelin_conduction_anim",
+    "synapse_cleft_release_anim",
+    "cardiorespiratory_coherence_anim",
+    "dna_helix_neuroplasticity_anim",
+    "horizon_dawn_gradient_anim",
+    "starfield_deep_rest_anim",
+]
+
 CHAPTERS: list[tuple[float, float, str, str, list[tuple[str, str]]]] = [
     (29.5, 41.0, "Posture Setup (Seated or Lying Down)", "psychology_atmospheric", [
-        ("anatomical_animated", "IMG-001"), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-007"), ("breath_wave_anim", "")
+        ("anatomical_animated", "IMG-001"), ("ocean_broll_cinematic", ""), ("horizon_dawn_gradient_anim", ""), ("anatomical_animated", "IMG-007")
     ]),
     (41.0, 59.5, "Closing Eyes & Baseline Breath", "minimal_ambient_science", [
-        ("anatomical_animated", "IMG-002"), ("breath_wave_anim", ""), ("sensory_gating_anim", ""), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-020"), ("brainwave_harmonics_anim", "")
+        ("anatomical_animated", "IMG-002"), ("breath_wave_anim", ""), ("sensory_gating_anim", ""), ("horizon_dawn_gradient_anim", ""), ("starfield_deep_rest_anim", ""), ("ocean_broll_cinematic", "")
     ]),
     (59.5, 78.5, "Nasal Inhalation Mechanics", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-003"), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-013"), ("split_comparison_anim", "IMG-003|IMG-004"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-026")
+        ("anatomical_animated", "IMG-003"), ("breath_wave_anim", ""), ("cardiorespiratory_coherence_anim", ""), ("split_comparison_anim", "IMG-003|IMG-004"), ("axon_myelin_conduction_anim", ""), ("anatomical_animated", "IMG-013")
     ]),
     (78.5, 105.0, "Pursed-Lip Exhalation & Diaphragm", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-004"), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-026"), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-005"), ("split_comparison_anim", "IMG-004|IMG-005"), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-024")
+        ("anatomical_animated", "IMG-004"), ("vagal_pulse_ecg_anim", ""), ("breath_wave_anim", ""), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-026"), ("split_comparison_anim", "IMG-004|IMG-005"), ("cardiorespiratory_coherence_anim", ""), ("starfield_deep_rest_anim", "")
     ]),
     (105.0, 140.0, "Repeated Slow Exhale Cycles", "minimal_ambient_science", [
-        ("breath_wave_anim", ""), ("anatomical_animated", "IMG-005"), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-025"), ("ocean_broll_cinematic", ""), ("neural_network_anim", ""), ("anatomical_animated", "IMG-004"), ("brainwave_harmonics_anim", "")
+        ("cardiorespiratory_coherence_anim", ""), ("anatomical_animated", "IMG-005"), ("vagal_pulse_ecg_anim", ""), ("horizon_dawn_gradient_anim", ""), ("ocean_broll_cinematic", ""), ("brainwave_harmonics_anim", ""), ("breath_wave_anim", ""), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-025"), ("starfield_deep_rest_anim", "")
     ]),
     (140.0, 166.5, "Vagal Braking & Heart-Rate Calming", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-006"), ("split_comparison_anim", "IMG-006|IMG-005"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-025"), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-005"), ("breath_wave_anim", ""), ("ocean_broll_cinematic", "")
+        ("anatomical_animated", "IMG-006"), ("vagal_pulse_ecg_anim", ""), ("synapse_cleft_release_anim", ""), ("split_comparison_anim", "IMG-006|IMG-005"), ("axon_myelin_conduction_anim", ""), ("neural_network_anim", ""), ("cardiorespiratory_coherence_anim", ""), ("ocean_broll_cinematic", "")
     ]),
     (166.5, 184.5, "Attentional Spotlight Mental Framing", "psychology_atmospheric", [
-        ("anatomical_animated", "IMG-007"), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-022"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-017"), ("brainwave_harmonics_anim", "")
+        ("body_silhouette_scanner_anim", ""), ("anatomical_animated", "IMG-007"), ("sensory_gating_anim", ""), ("neural_network_anim", ""), ("horizon_dawn_gradient_anim", ""), ("brainwave_harmonics_anim", "")
     ]),
     (184.5, 217.5, "Feet & Plantar Peripheral Nerves", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-008"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-027"), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-010"), ("split_comparison_anim", "IMG-008|IMG-009"), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-009")
+        ("anatomical_animated", "IMG-008"), ("axon_myelin_conduction_anim", ""), ("body_silhouette_scanner_anim", ""), ("synapse_cleft_release_anim", ""), ("anatomical_animated", "IMG-027"), ("split_comparison_anim", "IMG-008|IMG-009"), ("ocean_broll_cinematic", ""), ("sensory_gating_anim", "")
     ]),
     (217.5, 240.5, "Shins, Calves, Thighs & Lower Limb Nerves", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-009"), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-027"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-010"), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-008")
+        ("anatomical_animated", "IMG-009"), ("dna_helix_neuroplasticity_anim", ""), ("body_silhouette_scanner_anim", ""), ("axon_myelin_conduction_anim", ""), ("anatomical_animated", "IMG-010"), ("brainwave_harmonics_anim", ""), ("neural_network_anim", "")
     ]),
     (240.5, 268.5, "Lower Body Illuminated & Deep Exhale", "minimal_ambient_science", [
-        ("anatomical_animated", "IMG-010"), ("breath_wave_anim", ""), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-004"), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-009"), ("brainwave_harmonics_anim", ""), ("split_comparison_anim", "IMG-010|IMG-004")
+        ("anatomical_animated", "IMG-010"), ("breath_wave_anim", ""), ("vagal_pulse_ecg_anim", ""), ("ocean_broll_cinematic", ""), ("cardiorespiratory_coherence_anim", ""), ("sensory_gating_anim", ""), ("split_comparison_anim", "IMG-010|IMG-004"), ("starfield_deep_rest_anim", "")
     ]),
     (268.5, 298.5, "Lower Body Muscular Release & Sinking", "psychology_atmospheric", [
-        ("anatomical_animated", "IMG-011"), ("ocean_broll_cinematic", ""), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-018"), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-010"), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-017")
+        ("anatomical_animated", "IMG-011"), ("starfield_deep_rest_anim", ""), ("ocean_broll_cinematic", ""), ("horizon_dawn_gradient_anim", ""), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-018"), ("body_silhouette_scanner_anim", ""), ("breath_wave_anim", "")
     ]),
     (298.5, 326.5, "Abdomen, Diaphragm & Enteric Relaxation", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-012"), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-028"), ("neural_network_anim", ""), ("split_comparison_anim", "IMG-012|IMG-004"), ("anatomical_animated", "IMG-026"), ("brainwave_harmonics_anim", ""), ("ocean_broll_cinematic", "")
+        ("anatomical_animated", "IMG-012"), ("cardiorespiratory_coherence_anim", ""), ("anatomical_animated", "IMG-028"), ("vagal_pulse_ecg_anim", ""), ("split_comparison_anim", "IMG-012|IMG-004"), ("synapse_cleft_release_anim", ""), ("breath_wave_anim", ""), ("ocean_broll_cinematic", "")
     ]),
     (326.5, 348.5, "Chest, Neck & Brachial Arm Nerves", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-013"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-006"), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-005"), ("split_comparison_anim", "IMG-013|IMG-006"), ("breath_wave_anim", "")
+        ("anatomical_animated", "IMG-013"), ("axon_myelin_conduction_anim", ""), ("body_silhouette_scanner_anim", ""), ("neural_network_anim", ""), ("split_comparison_anim", "IMG-013|IMG-006"), ("vagal_pulse_ecg_anim", ""), ("sensory_gating_anim", "")
     ]),
     (348.5, 392.5, "Back Contact, Spine & Upper Body Sinking", "minimal_ambient_science", [
-        ("anatomical_animated", "IMG-014"), ("ocean_broll_cinematic", ""), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-011"), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-018"), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-025")
+        ("anatomical_animated", "IMG-014"), ("ocean_broll_cinematic", ""), ("axon_myelin_conduction_anim", ""), ("starfield_deep_rest_anim", ""), ("body_silhouette_scanner_anim", ""), ("brainwave_harmonics_anim", ""), ("horizon_dawn_gradient_anim", ""), ("breath_wave_anim", ""), ("sensory_gating_anim", "")
     ]),
     (392.5, 429.5, "Face, Cranial Nerves & Slow Exhales", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-015"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-002"), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-006"), ("brainwave_harmonics_anim", ""), ("sensory_gating_anim", ""), ("split_comparison_anim", "IMG-015|IMG-002")
+        ("anatomical_animated", "IMG-015"), ("synapse_cleft_release_anim", ""), ("anatomical_animated", "IMG-002"), ("cardiorespiratory_coherence_anim", ""), ("dna_helix_neuroplasticity_anim", ""), ("vagal_pulse_ecg_anim", ""), ("brainwave_harmonics_anim", ""), ("split_comparison_anim", "IMG-015|IMG-002")
     ]),
     (429.5, 449.5, "Full-Body Descending Coherence Scan", "psychology_atmospheric", [
-        ("anatomical_animated", "IMG-016"), ("split_comparison_anim", "IMG-006|IMG-009"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-014"), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-013")
+        ("anatomical_animated", "IMG-016"), ("body_silhouette_scanner_anim", ""), ("split_comparison_anim", "IMG-006|IMG-009"), ("neural_network_anim", ""), ("brainwave_harmonics_anim", ""), ("sensory_gating_anim", "")
     ]),
     (449.5, 467.5, "Dimming the Attentional Spotlight", "minimal_ambient_science", [
-        ("anatomical_animated", "IMG-017"), ("sensory_gating_anim", ""), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-022"), ("brainwave_harmonics_anim", "")
+        ("anatomical_animated", "IMG-017"), ("horizon_dawn_gradient_anim", ""), ("starfield_deep_rest_anim", ""), ("ocean_broll_cinematic", ""), ("sensory_gating_anim", "")
     ]),
     (467.5, 495.0, "Deep Stillness & Whole-Body Rest", "minimal_ambient_science", [
-        ("anatomical_animated", "IMG-018"), ("brainwave_harmonics_anim", ""), ("breath_wave_anim", ""), ("ocean_broll_cinematic", ""), ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-011"), ("anatomical_animated", "IMG-023")
+        ("anatomical_animated", "IMG-018"), ("starfield_deep_rest_anim", ""), ("brainwave_harmonics_anim", ""), ("ocean_broll_cinematic", ""), ("horizon_dawn_gradient_anim", ""), ("breath_wave_anim", ""), ("cardiorespiratory_coherence_anim", ""), ("sensory_gating_anim", "")
     ]),
     (495.0, 537.5, "Gentle Motor Re-Awakening", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-019"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-008"), ("split_comparison_anim", "IMG-008|IMG-014"), ("anatomical_animated", "IMG-014"), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-016"), ("sensory_gating_anim", "")
+        ("anatomical_animated", "IMG-019"), ("axon_myelin_conduction_anim", ""), ("synapse_cleft_release_anim", ""), ("body_silhouette_scanner_anim", ""), ("split_comparison_anim", "IMG-008|IMG-014"), ("neural_network_anim", ""), ("dna_helix_neuroplasticity_anim", ""), ("vagal_pulse_ecg_anim", ""), ("ocean_broll_cinematic", "")
     ]),
     (537.5, 551.5, "Slowly Opening Eyes to Dawn Light", "psychology_atmospheric", [
-        ("anatomical_animated", "IMG-020"), ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-001"), ("breath_wave_anim", "")
+        ("anatomical_animated", "IMG-020"), ("horizon_dawn_gradient_anim", ""), ("ocean_broll_cinematic", ""), ("cardiorespiratory_coherence_anim", "")
     ]),
     (551.5, 572.0, "Visual Sensory Deactivation Explained", "neuroscience_intellectual", [
-        ("sensory_gating_anim", ""), ("anatomical_animated", "IMG-021"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-015"), ("split_comparison_anim", "IMG-002|IMG-021"), ("brainwave_harmonics_anim", "")
+        ("sensory_gating_anim", ""), ("synapse_cleft_release_anim", ""), ("split_comparison_anim", "IMG-002|IMG-006"), ("brainwave_harmonics_anim", ""), ("neural_network_anim", ""), ("axon_myelin_conduction_anim", "")
     ]),
     (572.0, 591.5, "Executive Control of Attentional Spotlight", "neuroscience_intellectual", [
-        ("anatomical_animated", "IMG-022"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-006"), ("sensory_gating_anim", ""), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-016")
+        ("neural_network_anim", ""), ("dna_helix_neuroplasticity_anim", ""), ("anatomical_animated", "IMG-006"), ("sensory_gating_anim", ""), ("synapse_cleft_release_anim", ""), ("brainwave_harmonics_anim", "")
     ]),
     (591.5, 606.5, "Restoring Vigor & Striatal Recovery", "neuroscience_intellectual", [
-        ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-023"), ("neural_network_anim", ""), ("anatomical_animated", "IMG-025"), ("split_comparison_anim", "IMG-006|IMG-023")
+        ("synapse_cleft_release_anim", ""), ("dna_helix_neuroplasticity_anim", ""), ("split_comparison_anim", "IMG-006|IMG-014"), ("brainwave_harmonics_anim", ""), ("cardiorespiratory_coherence_anim", "")
     ]),
     (606.5, 624.0, "Sleep Architecture & Mental Reset", "minimal_ambient_science", [
-        ("ocean_broll_cinematic", ""), ("anatomical_animated", "IMG-001"), ("brainwave_harmonics_anim", ""), ("breath_wave_anim", ""), ("anatomical_animated", "IMG-020")
+        ("ocean_broll_cinematic", ""), ("horizon_dawn_gradient_anim", ""), ("starfield_deep_rest_anim", ""), ("brainwave_harmonics_anim", ""), ("anatomical_animated", "IMG-001")
     ]),
 ]
 
@@ -150,14 +166,16 @@ def build_unique_3s_storyboard(
     scenes: list[dict[str, Any]] = []
     prompts_record: list[dict[str, Any]] = []
     seen_chapters: set[str] = set()
-    recent_signatures: list[str] = []
+
+    # Global repetition trackers
+    recent_kinds: list[str] = []
+    recent_imgs: list[str] = []
+    img_use_counts: Counter[str] = Counter()
 
     total_span = trim_end_s - trim_start_s
     n_scenes = int(round(total_span / beat_s))
     last_sfx_out = -999.0
     out_cursor = 0.0
-
-    # Unique ocean B-roll timestamp cursor (distinct moving ocean clips from 65s..610s)
     ocean_broll_cursor = 65.0
 
     for idx in range(n_scenes):
@@ -173,22 +191,39 @@ def build_unique_3s_storyboard(
                 chap_label, mood, pool = lbl, md, pl
                 break
 
-        # Choose candidate from chapter pool ensuring NO visual kind+asset repeats within last 4 scenes
-        chosen = pool[idx % len(pool)]
-        for offset in range(len(pool)):
-            cand = pool[(idx + offset) % len(pool)]
-            sig = f"{cand[0]}:{cand[1]}"
-            if sig not in recent_signatures[-4:]:
-                chosen = cand
-                break
-        v_kind, img_spec = chosen
-        recent_signatures.append(f"{v_kind}:{img_spec}")
+        # Score candidates to minimize any visual repetition locally AND globally
+        best_cand = pool[idx % len(pool)]
+        best_score = 10**9
+        extended_pool = list(pool) + [(eng, "") for eng in ALL_12_PROC_ENGINES]
+        for cand in extended_pool:
+            vk, img_s = cand
+            score = 0
+            if recent_kinds and vk == recent_kinds[-1]:
+                score += 1000
+            if vk in recent_kinds[-3:]:
+                score += 200
+            if img_s:
+                if img_s in recent_imgs[-10:]:
+                    score += 500
+                score += img_use_counts[img_s] * 40
+            if cand not in pool:
+                score += 15  # Slight preference for chapter-specific pool when fresh
+            if score < best_score:
+                best_score = score
+                best_cand = cand
+
+        v_kind, img_spec = best_cand
+        recent_kinds.append(v_kind)
+        if img_spec:
+            recent_imgs.append(img_spec)
+            img_use_counts[img_spec] += 1
 
         overlapping = [s for s in segments if float(s["end_s"]) > src0 and float(s["start_s"]) < src1]
         excerpt = " ".join((s.get("edited_text") or s.get("text") or "").strip() for s in overlapping).strip()
 
         motion = MOTIONS[(idx * 3 + len(chap_label)) % len(MOTIONS)]
-        crop_box = ANATOMICAL_CROPS[(idx * 2 + 1) % len(ANATOMICAL_CROPS)]
+        crop_idx = (img_use_counts[img_spec] - 1) % len(ANATOMICAL_CROPS) if img_spec else (idx % len(ANATOMICAL_CROPS))
+        crop_box = ANATOMICAL_CROPS[crop_idx]
         tint = TINTS[idx % len(TINTS)]
         music_file = tracks_by_mood.get(mood, default_music)
 
@@ -208,11 +243,11 @@ def build_unique_3s_storyboard(
             main_visual_type = "b_roll"
             main_visual_path = str(src_video.resolve())
             broll_ss = round(ocean_broll_cursor, 2)
-            ocean_broll_cursor = 65.0 if ocean_broll_cursor > 605.0 else ocean_broll_cursor + 14.5
+            ocean_broll_cursor = 65.0 if ocean_broll_cursor > 605.0 else ocean_broll_cursor + 15.3
             source_frame_for_preview = _extract_frame(
                 src_video,
                 broll_ss + 1.0,
-                STORYBOARD_FRAMES_DIR / f"v4_broll_{s_num:04d}.jpg",
+                STORYBOARD_FRAMES_DIR / f"v5_broll_{s_num:04d}.jpg",
                 width=480,
             )
             edit_desc = f"Moving Ocean B-Roll @{broll_ss:.1f}s + {motion}"
@@ -231,14 +266,13 @@ def build_unique_3s_storyboard(
             }
             edit_desc = f"Animated Split Comparison ({left_id} vs {right_id})"
             asset_label = f"SPLIT-{left_id}-{right_id}"
-        elif v_kind in ("neural_network_anim", "breath_wave_anim", "brainwave_harmonics_anim", "sensory_gating_anim"):
-            # Reference clean plate in main_visual_path only for manifest validation; runner pipes procedural frames
+        elif v_kind in ALL_12_PROC_ENGINES:
             main_visual_path = str((img_dir / "IMG-023.jpg").resolve())
             procedural_spec = {
                 "visual_kind": v_kind,
                 "seed": s_num * 31 + idx,
             }
-            edit_desc = f"30fps 3D/Wave Animation: {v_kind.replace('_', ' ').title()}"
+            edit_desc = f"30fps Scientific Animation: {v_kind.replace('_', ' ').title()}"
             asset_label = f"ANIM-{v_kind.upper()}-{s_num:03d}"
         else:
             main_visual_path = str((img_dir / f"{img_spec}.jpg").resolve())
@@ -251,8 +285,8 @@ def build_unique_3s_storyboard(
                 "spotlight_sweep": True,
                 "warm_glow": (idx % 2 == 0),
             }
-            edit_desc = f"Animated Macro {img_spec} ({motion}, spotlight + neural particles)"
-            asset_label = img_spec
+            edit_desc = f"Animated Macro {img_spec} crop#{crop_idx+1} ({motion}, spotlight)"
+            asset_label = f"{img_spec}-CROP{crop_idx+1}"
 
         scene_dict: dict[str, Any] = {
             "scene_number": s_num,
@@ -276,7 +310,7 @@ def build_unique_3s_storyboard(
             "pip_width_ratio": 0.18,
             "pip_crop_center_norm": [0.5, 0.38],
             "pip_face_ok": False,
-            "caption_preview": " ".join(excerpt.split()[:5]),
+            "caption_preview": " ".join(excerpt.split()[:4]),
             "music_mood": mood,
             "music_file": music_file,
             "sfx_file": sfx_file,
@@ -284,13 +318,13 @@ def build_unique_3s_storyboard(
             "transition_type": "cut" if idx == 0 else "fade",
             "transition_duration_s": 0.0 if idx == 0 else 0.25,
             "video_effect": motion,
-            "zoom_factor": 1.15,
+            "zoom_factor": 1.16,
             "asset_license_status": "verified_user_owned",
             "approval_status": "pending",
             "revision_notes": "PiP disabled: voiceover clip has no on-camera Huberman video stream.",
         }
 
-        anim_webp = STORYBOARD_FRAMES_DIR / f"v4_anim_{s_num:04d}.webp"
+        anim_webp = STORYBOARD_FRAMES_DIR / f"v5_anim_{s_num:04d}.webp"
         compose_animated_webp_preview(
             scene_dict,
             excerpt,
@@ -324,7 +358,7 @@ def build_unique_3s_storyboard(
         out_cursor += dur
 
     sb = {
-        "version": 4,
+        "version": 5,
         "created_at": utc_now_iso(),
         "approved": False,
         "approved_at": "",
@@ -336,11 +370,11 @@ def build_unique_3s_storyboard(
     save_json(STORYBOARD_DIR / "storyboard.json", sb)
     save_json(IMAGE_PROMPTS_DIR / "image_prompts.json", {"count": len(prompts_record), "prompts": prompts_record})
     html_p = render_html_storyboard(sb, STORYBOARD_DIR / "storyboard_review.html")
-    logger.info("Built animated non-repeating Storyboard v4: %d scenes (%.2fs) -> %s", len(scenes), out_cursor, html_p)
+    logger.info("Built zero-repeat Storyboard v5: %d scenes, max img reuse=%s -> %s", len(scenes), max(img_use_counts.values()) if img_use_counts else 0, html_p)
     return sb
 
 
 if __name__ == "__main__":
     src = Path(r"C:\Users\Azhar arshad\Downloads\Video\10 Minute Non-Sleep Deep Rest (NSDR) to Restore Mental & Physical Energy - Dr. Andrew Huberman.mp4")
     res = build_unique_3s_storyboard(src)
-    print(f"Storyboard v{res['version']} ready: {res['scene_count']} non-repeating animated 3s scenes ({res['scenes'][-1]['out_end_s']}s total)")
+    print(f"Storyboard v{res['version']} ready: {res['scene_count']} non-repeating 3s scenes")

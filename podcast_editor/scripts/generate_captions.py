@@ -62,14 +62,75 @@ def compute_caption_safe_box(
     return (mx, height - d - my, mx + d, height - my)
 
 
+CAPTION_STYLE_PRESETS: dict[str, dict[str, Any]] = {
+    "capcut_classic_yellow": {
+        "style_name": "CAPCUT_CLASSIC_YELLOW_POP",
+        "font_name": "DejaVu Sans",
+        "font_size_1080p": 64,
+        "bold": True,
+        "primary_color_hex": "#FFFFFF",
+        "highlight_color_hex": "#FFD60A",
+        "outline_color_hex": "#000000",
+        "back_color_hex": "#000000",
+        "back_opacity": 0.0,
+        "borderstyle": 1,
+        "outline_width": 4.5,
+        "shadow_depth": 3.0,
+        "max_lines": 1,
+        "max_words_per_cue": 4,
+        "hard_max_words": 4,
+        "max_chars_per_line": 28,
+        "margin_v_1080p": 95,
+    },
+    "capcut_clean_pill": {
+        "style_name": "CAPCUT_CLEAN_DOCUMENTARY_PILL",
+        "font_name": "DejaVu Sans",
+        "font_size_1080p": 56,
+        "bold": True,
+        "primary_color_hex": "#FFFFFF",
+        "highlight_color_hex": "#F5B041",
+        "outline_color_hex": "#0B0F19",
+        "back_color_hex": "#0B0F19",
+        "back_opacity": 0.65,
+        "borderstyle": 4,
+        "outline_width": 2.0,
+        "shadow_depth": 2.0,
+        "max_lines": 1,
+        "max_words_per_cue": 4,
+        "hard_max_words": 4,
+        "max_chars_per_line": 28,
+        "margin_v_1080p": 95,
+    },
+    "capcut_amber_glow": {
+        "style_name": "CAPCUT_HIGHLIGHT_AMBER_GLOW",
+        "font_name": "DejaVu Sans",
+        "font_size_1080p": 64,
+        "bold": True,
+        "primary_color_hex": "#FFFFFF",
+        "highlight_color_hex": "#FF9F1C",
+        "outline_color_hex": "#0F172A",
+        "back_color_hex": "#0F172A",
+        "back_opacity": 0.0,
+        "borderstyle": 1,
+        "outline_width": 5.0,
+        "shadow_depth": 5.0,
+        "max_lines": 1,
+        "max_words_per_cue": 4,
+        "hard_max_words": 4,
+        "max_chars_per_line": 28,
+        "margin_v_1080p": 95,
+    },
+}
+
+
 def _group_words_into_lines(
     words: list[dict[str, Any]],
     max_chars_per_line: int,
-    max_lines: int = 2,
+    max_lines: int = 1,
     max_words_per_cue: int = 4,
-    hard_max_words: int = 5,
+    hard_max_words: int = 4,
 ) -> list[dict[str, Any]]:
-    """Group word-timed items into punchy CapCut-style 4-to-5-word captions."""
+    """Group word-timed items into punchy single-line CapCut captions (max 4-5 words)."""
     cues: list[dict[str, Any]] = []
     buf: list[dict[str, Any]] = []
 
@@ -77,21 +138,26 @@ def _group_words_into_lines(
         txt = w["word"].strip()
         if not txt:
             continue
+        cand_len = len(" ".join(x["word"].strip() for x in buf + [w]))
+        if buf and (len(buf) >= hard_max_words or (max_lines == 1 and cand_len > max_chars_per_line and len(buf) >= 2)):
+            cues.append(_finalize_cue(buf, max_chars_per_line, max_lines))
+            buf = [w]
+            continue
         buf.append(w)
         ends_sentence = txt.endswith((".", "!", "?", ","))
-        if len(buf) >= hard_max_words or (len(buf) >= max_words_per_cue and (ends_sentence or len(" ".join(x["word"].strip() for x in buf)) >= max_chars_per_line)) or (ends_sentence and len(buf) >= 2):
-            cues.append(_finalize_cue(buf, max_chars_per_line))
+        if len(buf) >= hard_max_words or (len(buf) >= max_words_per_cue) or (ends_sentence and len(buf) >= 2):
+            cues.append(_finalize_cue(buf, max_chars_per_line, max_lines))
             buf = []
 
     if buf:
-        cues.append(_finalize_cue(buf, max_chars_per_line))
+        cues.append(_finalize_cue(buf, max_chars_per_line, max_lines))
     return cues
 
 
-def _finalize_cue(buf: list[dict[str, Any]], max_chars_per_line: int) -> dict[str, Any]:
+def _finalize_cue(buf: list[dict[str, Any]], max_chars_per_line: int, max_lines: int = 1) -> dict[str, Any]:
     tokens = [w["word"].strip() for w in buf if w["word"].strip()]
     full = " ".join(tokens)
-    if len(full) <= max_chars_per_line or len(tokens) <= 2:
+    if max_lines == 1 or len(full) <= max_chars_per_line or len(tokens) <= 2:
         lines = [full]
     else:
         mid_tok = (len(tokens) + 1) // 2
@@ -173,10 +239,10 @@ def generate_captions(
 
     cues = _group_words_into_lines(
         mapped_words,
-        int(cfg.get("max_chars_per_line", 22)),
-        int(cfg.get("max_lines", 2)),
+        int(cfg.get("max_chars_per_line", 28)),
+        int(cfg.get("max_lines", 1)),
         int(cfg.get("max_words_per_cue", 4)),
-        int(cfg.get("hard_max_words", 5)),
+        int(cfg.get("hard_max_words", 4)),
     )
 
     # Ensure zero overlap with bottom-positioned PiP if user ever chooses bottom PiP
