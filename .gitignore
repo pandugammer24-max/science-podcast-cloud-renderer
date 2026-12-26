@@ -26,6 +26,11 @@ podcast_editor/output/*
 
 podcast_editor/project/storyboard/frames/*
 podcast_editor/project/reports/*
+podcast_editor/project/editing_decisions/*.json
+podcast_editor/project/transcript/*.json
+podcast_editor/project/storyboard/*.json
+podcast_editor/project/storyboard/*.html
+podcast_editor/project/image_prompts/*
 !podcast_editor/project/**/.gitkeep
 
 *.mp4

@@ -104,7 +104,8 @@ def encode_final_mp4(
             "language=eng",
             "-movflags",
             "+faststart",
-            "-shortest",
+            "-t",
+            f"{float(timeline.get('total_duration_s', 0.0)):.3f}",
             str(final_mp4_path),
         ]
     )
