@@ -107,6 +107,12 @@ def run_cloud_analyze(
         for frame in STORYBOARD_FRAMES_DIR.glob("*.jpg"):
             r2.upload_file(frame, f"{job_prefix}/analysis/frames/{frame.name}")
 
+    if gh is not None and staging_release_id is not None:
+        try:
+            gh.delete_staging_release(staging_release_id)
+        except Exception as exc:
+            logger.warning("Failed to delete analyze staging release %s: %s", staging_release_id, exc)
+
     _publish_status(r2, job_prefix, "Waiting for Approval", 100.0, "Storyboard ready for user review")
     shutil.rmtree(runner_tmp, ignore_errors=True)
 

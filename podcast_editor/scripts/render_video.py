@@ -301,6 +301,67 @@ def dispatch_cloud_render(
     return job_record
 
 
+def dispatch_cloud_analyze(source_video: Path, whisper_model: str = "base") -> dict[str, Any]:
+    """Upload source podcast video to R2 or private draft-release staging and run cloud transcription/analysis."""
+    from github_cloud import GitHubCloudClient
+
+    source_local = Path(source_video).resolve()
+    if not source_local.exists():
+        raise FileNotFoundError(f"Source video not found: {source_local}")
+
+    job_id = f"analyze-{uuid.uuid4().hex[:10]}"
+    cfg = load_editing_settings().get("cloud", {})
+    prefix = cfg.get("prefix", "podcast-editor").strip("/")
+    job_prefix = f"{prefix}/jobs/{job_id}"
+
+    gh = GitHubCloudClient()
+    use_r2 = _r2_is_configured()
+    if use_r2:
+        from upload_media import CloudStorageClient
+
+        r2 = CloudStorageClient()
+        source_key = f"{job_prefix}/inputs/source_{source_local.name}"
+        r2.upload_file(source_local, source_key)
+        dispatch_res = gh.trigger_render_workflow(
+            job_id=job_id,
+            job_prefix=job_prefix,
+            storyboard_version="0",
+            mode="analyze",
+            storage_backend="r2",
+            source_key=source_key,
+            whisper_model=whisper_model,
+        )
+        staging_id = ""
+    else:
+        rel = gh.create_staging_release(job_id)
+        staging_id = str(rel["id"])
+        src_name = f"source_{source_local.name}"
+        gh.upload_staging_asset(rel["id"], source_local, src_name)
+        dispatch_res = gh.trigger_render_workflow(
+            job_id=job_id,
+            job_prefix=job_prefix,
+            storyboard_version="0",
+            mode="analyze",
+            storage_backend="github",
+            staging_release_id=staging_id,
+            source_key=src_name,
+            whisper_model=whisper_model,
+        )
+
+    rec = {
+        "job_id": job_id,
+        "job_prefix": job_prefix,
+        "storage_backend": "r2" if use_r2 else "github",
+        "staging_release_id": staging_id,
+        "status": "Media Analysis",
+        "github_dispatch": dispatch_res,
+        "created_at": utc_now_iso(),
+    }
+    save_json(REPORTS_DIR / f"cloud_job_{job_id}.json", rec)
+    logger.info("Dispatched cloud analyze job %s (backend=%s)", job_id, rec["storage_backend"])
+    return rec
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Render approved podcast timeline locally (runner) or via GitHub Actions cloud.")
     parser.add_argument("--mode", choices=["local-pipeline", "cloud-dispatch"], default="cloud-dispatch")
