@@ -372,6 +372,72 @@ class GitHubCloudClient:
         r.raise_for_status()
         return r.json()
 
+    def upload_staging_bytes(self, release_id: int, payload: bytes, asset_name: str) -> dict[str, Any]:
+        upload_url = f"https://uploads.github.com/repos/{self.owner}/{self.repo}/releases/{release_id}/assets"
+        headers = {"Content-Type": "application/octet-stream"}
+        r = self.session.post(
+            upload_url,
+            params={"name": asset_name},
+            headers=headers,
+            data=payload,
+            timeout=300,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def upload_staging_file_resumable(
+        self,
+        release_id: int,
+        local_path: Path,
+        asset_name: str,
+        chunk_size: int = 4 * 1024 * 1024,
+    ) -> dict[str, Any]:
+        """Upload large files in 8MB chunks with resume & retry so slow links never hit HTTP 408."""
+        import json as _json
+
+        local_path = Path(local_path).resolve()
+        total_size = local_path.stat().st_size
+        if total_size <= chunk_size:
+            return self.upload_staging_asset(release_id, local_path, asset_name)
+
+        existing = {a["name"]: a for a in self.list_staging_assets(release_id)}
+        part_names: list[str] = []
+        n_parts = (total_size + chunk_size - 1) // chunk_size
+
+        with local_path.open("rb") as fh:
+            for idx in range(n_parts):
+                chunk = fh.read(chunk_size)
+                part_name = f"{asset_name}.part_{idx:04d}"
+                part_names.append(part_name)
+                if part_name in existing and existing[part_name].get("size") == len(chunk):
+                    logger.info("Resuming upload: skipping existing chunk %d/%d (%s)", idx + 1, n_parts, part_name)
+                    continue
+                if part_name in existing:
+                    # Delete incomplete partial chunk
+                    self.session.delete(
+                        f"{GITHUB_API}/repos/{self.owner}/{self.repo}/releases/assets/{existing[part_name]['id']}",
+                        timeout=30,
+                    )
+                for attempt in range(3):
+                    try:
+                        self.upload_staging_bytes(release_id, chunk, part_name)
+                        logger.info("Uploaded chunk %d/%d (%d bytes)", idx + 1, n_parts, len(chunk))
+                        break
+                    except Exception as exc:
+                        if attempt == 2:
+                            raise
+                        logger.warning("Chunk %d upload retry (%s)", idx + 1, exc)
+                        time.sleep(2)
+
+        manifest_name = f"{asset_name}.chunks.json"
+        if manifest_name not in existing:
+            self.upload_staging_bytes(
+                release_id,
+                _json.dumps({"asset_name": asset_name, "total_size": total_size, "parts": part_names}).encode("utf-8"),
+                manifest_name,
+            )
+        return {"chunked": True, "parts": n_parts, "total_size": total_size, "manifest": manifest_name}
+
     def list_staging_assets(self, release_id: int) -> list[dict[str, Any]]:
         r = self.session.get(f"{GITHUB_API}/repos/{self.owner}/{self.repo}/releases/{release_id}/assets", timeout=30)
         r.raise_for_status()

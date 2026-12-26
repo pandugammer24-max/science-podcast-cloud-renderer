@@ -250,7 +250,7 @@ def dispatch_cloud_render(
         rel = gh.create_staging_release(job_id)
         staging_id = str(rel["id"])
         src_asset_name = f"source_{source_local.name}"
-        gh.upload_staging_asset(rel["id"], source_local, src_asset_name)
+        gh.upload_staging_file_resumable(rel["id"], source_local, src_asset_name)
         asset_map = {str(source_local): src_asset_name, timeline["source_file"]: src_asset_name}
         for sc in timeline["scenes"]:
             for key_field in ("main_visual_path", "music_file", "sfx_file"):
@@ -259,7 +259,7 @@ def dispatch_cloud_render(
                     lp = str(Path(val).resolve())
                     if lp not in asset_map:
                         aname = f"asset_{len(asset_map)}_{Path(lp).name}"
-                        gh.upload_staging_asset(rel["id"], Path(lp), aname)
+                        gh.upload_staging_file_resumable(rel["id"], Path(lp), aname)
                         asset_map[lp] = aname
                     asset_map[val] = asset_map[lp]
 
@@ -333,10 +333,14 @@ def dispatch_cloud_analyze(source_video: Path, whisper_model: str = "base") -> d
         )
         staging_id = ""
     else:
-        rel = gh.create_staging_release(job_id)
+        # Reuse existing staging release for the same source file if already uploaded
+        existing_rels = gh.session.get(f"https://api.github.com/repos/{gh.owner}/{gh.repo}/releases", timeout=20).json()
+        rel = next((r for r in existing_rels if r.get("tag_name") == f"staging-{job_id}"), None)
+        if rel is None:
+            rel = gh.create_staging_release(job_id)
         staging_id = str(rel["id"])
         src_name = f"source_{source_local.name}"
-        gh.upload_staging_asset(rel["id"], source_local, src_name)
+        gh.upload_staging_file_resumable(rel["id"], source_local, src_name)
         dispatch_res = gh.trigger_render_workflow(
             job_id=job_id,
             job_prefix=job_prefix,

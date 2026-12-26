@@ -22,6 +22,7 @@ import generate_image_prompts
 import generate_storyboard
 import github_cloud
 import inspect_media
+import process_audio
 import render_video
 import transcribe
 import verify_render
@@ -140,7 +141,7 @@ def test_full_pipeline_and_approval_gate(tmp_path: Path, monkeypatch: pytest.Mon
     ):
         sub.mkdir(parents=True, exist_ok=True)
 
-    for mod in (common, inspect_media, analyze_transcript, generate_image_prompts, generate_storyboard, build_timeline, generate_captions, render_video, verify_render):
+    for mod in (common, inspect_media, analyze_transcript, generate_image_prompts, generate_storyboard, build_timeline, generate_captions, process_audio, render_video, verify_render):
         if hasattr(mod, "ASSETS_DIR"):
             monkeypatch.setattr(mod, "ASSETS_DIR", assets_dir)
         if hasattr(mod, "TRANSCRIPT_DIR"):

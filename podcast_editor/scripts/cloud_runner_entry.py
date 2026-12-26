@@ -56,6 +56,32 @@ def _publish_status(r2: Any, job_prefix: str, stage: str, progress: float, detai
     logger.info("CLOUD STAGE [%s %.0f%%]: %s", stage, progress, detail)
 
 
+def _download_github_asset_or_chunks(
+    gh: GitHubCloudClient,
+    assets: dict[str, int],
+    asset_name: str,
+    dest_path: Path,
+) -> Path:
+    dest_path = Path(dest_path).resolve()
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    if asset_name in assets:
+        return gh.download_staging_asset(assets[asset_name], dest_path)
+    manifest_name = f"{asset_name}.chunks.json"
+    if manifest_name not in assets:
+        raise KeyError(f"Staging asset '{asset_name}' (or '{manifest_name}') not found in release assets.")
+    manifest_p = dest_path.parent / f"_{manifest_name}"
+    gh.download_staging_asset(assets[manifest_name], manifest_p)
+    manifest = load_json(manifest_p)
+    with dest_path.open("wb") as out_f:
+        for part_name in manifest.get("parts", []):
+            part_p = dest_path.parent / f"_{part_name}"
+            gh.download_staging_asset(assets[part_name], part_p)
+            out_f.write(part_p.read_bytes())
+            part_p.unlink(missing_ok=True)
+    manifest_p.unlink(missing_ok=True)
+    return dest_path
+
+
 def run_cloud_analyze(
     r2: Any,
     gh: GitHubCloudClient | None,
@@ -74,7 +100,7 @@ def run_cloud_analyze(
     else:
         assert gh is not None and staging_release_id is not None
         assets = {a["name"]: a["id"] for a in gh.list_staging_assets(staging_release_id)}
-        gh.download_staging_asset(assets[source_key], local_src)
+        _download_github_asset_or_chunks(gh, assets, source_key, local_src)
 
     inspect_path = REPORTS_DIR / "media_inspection.json"
     inspect_and_save(local_src, inspect_path, check_faces=True)
@@ -106,12 +132,6 @@ def run_cloud_analyze(
 
         for frame in STORYBOARD_FRAMES_DIR.glob("*.jpg"):
             r2.upload_file(frame, f"{job_prefix}/analysis/frames/{frame.name}")
-
-    if gh is not None and staging_release_id is not None:
-        try:
-            gh.delete_staging_release(staging_release_id)
-        except Exception as exc:
-            logger.warning("Failed to delete analyze staging release %s: %s", staging_release_id, exc)
 
     _publish_status(r2, job_prefix, "Waiting for Approval", 100.0, "Storyboard ready for user review")
     shutil.rmtree(runner_tmp, ignore_errors=True)
@@ -156,7 +176,7 @@ def run_cloud_render(
         for orig_local, asset_name in asset_map.items():
             dl_dest = runner_tmp / "inputs" / asset_name
             if not dl_dest.exists():
-                gh.download_staging_asset(assets[asset_name], dl_dest)
+                _download_github_asset_or_chunks(gh, assets, asset_name, dl_dest)
             local_map[orig_local] = str(dl_dest.resolve())
 
     sb = load_json(sb_path)

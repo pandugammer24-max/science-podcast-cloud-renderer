@@ -1,5 +1,30 @@
 {
   "asset_type": "music",
-  "description": "Licensed or user-authorized background music tracks. Every track must have confirmed usage rights before cloud rendering.",
-  "tracks": []
+  "description": "Copyright-free CC0 original ambient documentary underscore tracks.",
+  "tracks": [
+    {
+      "file_path": "C:\\Users\\Azhar arshad\\Downloads\\Music\\podcast_editor\\assets\\music\\ambient_nsdr_calm.wav",
+      "file_name": "ambient_nsdr_calm.wav",
+      "mood": "minimal_ambient_science",
+      "duration_s": 48.0,
+      "rights_confirmed": true,
+      "license_source": "CC0 / Original Workspace Synthesis (Copyright-Free)"
+    },
+    {
+      "file_path": "C:\\Users\\Azhar arshad\\Downloads\\Music\\podcast_editor\\assets\\music\\neuroscience_focus_pad.wav",
+      "file_name": "neuroscience_focus_pad.wav",
+      "mood": "neuroscience_intellectual",
+      "duration_s": 48.0,
+      "rights_confirmed": true,
+      "license_source": "CC0 / Original Workspace Synthesis (Copyright-Free)"
+    },
+    {
+      "file_path": "C:\\Users\\Azhar arshad\\Downloads\\Music\\podcast_editor\\assets\\music\\psychology_warm_underscore.wav",
+      "file_name": "psychology_warm_underscore.wav",
+      "mood": "psychology_atmospheric",
+      "duration_s": 48.0,
+      "rights_confirmed": true,
+      "license_source": "CC0 / Original Workspace Synthesis (Copyright-Free)"
+    }
+  ]
 }

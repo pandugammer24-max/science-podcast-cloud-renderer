@@ -1,5 +1,20 @@
 {
   "asset_type": "sfx",
-  "description": "Licensed or user-authorized sound effects. Every SFX file must have confirmed usage rights before cloud rendering.",
-  "effects": []
+  "description": "Copyright-free CC0 restrained documentary transition SFX.",
+  "effects": [
+    {
+      "file_path": "C:\\Users\\Azhar arshad\\Downloads\\Music\\podcast_editor\\assets\\sfx\\soft_whoosh_transition.wav",
+      "file_name": "soft_whoosh_transition.wav",
+      "category": "soft_whoosh",
+      "rights_confirmed": true,
+      "license_source": "CC0 / Original Workspace Synthesis (Copyright-Free)"
+    },
+    {
+      "file_path": "C:\\Users\\Azhar arshad\\Downloads\\Music\\podcast_editor\\assets\\sfx\\subtle_science_accent.wav",
+      "file_name": "subtle_science_accent.wav",
+      "category": "transition_accent",
+      "rights_confirmed": true,
+      "license_source": "CC0 / Original Workspace Synthesis (Copyright-Free)"
+    }
+  ]
 }
