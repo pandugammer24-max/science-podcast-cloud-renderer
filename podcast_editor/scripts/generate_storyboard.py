@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from common import (
     ASSETS_DIR,
@@ -52,14 +52,46 @@ def _extract_frame(video_path: Path, timestamp_s: float, out_jpg: Path, width: i
     return out_jpg if proc.returncode == 0 and out_jpg.exists() else None
 
 
+def _load_preview_font(size: int = 17) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for candidate in (
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if Path(candidate).exists():
+            try:
+                return ImageFont.truetype(candidate, size=size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _wrap_two_lines(text: str, max_chars: int = 44) -> list[str]:
+    words = text.split()
+    lines: list[str] = []
+    cur: list[str] = []
+    for w in words:
+        if cur and sum(len(x) + 1 for x in cur) + len(w) > max_chars:
+            lines.append(" ".join(cur))
+            cur = [w]
+            if len(lines) == 2:
+                break
+        else:
+            cur.append(w)
+    if cur and len(lines) < 2:
+        lines.append(" ".join(cur))
+    return lines[:2]
+
+
 def _compose_preview_card(
     source_frame: Optional[Path],
     main_visual: Optional[Path],
     caption_text: str,
     pip_center_norm: list[float],
     out_path: Path,
+    pip_visible: bool = True,
 ) -> Optional[Path]:
-    """Create a real visual mockup of main visual + circular Dr. Huberman PiP + bottom-center caption."""
+    """Create a real visual mockup of main visual + optional circular Dr. Huberman PiP + bottom-center documentary caption."""
     if not source_frame or not source_frame.exists():
         return None
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,44 +104,47 @@ def _compose_preview_card(
         else:
             bg = src_im.resize((W, H), Image.Resampling.LANCZOS)
 
-        # Circular Huberman PiP (~18% of width = 115 px)
-        d = int(round(W * 0.18))
-        sw, sh = src_im.size
-        cx = int(pip_center_norm[0] * sw)
-        cy = int(pip_center_norm[1] * sh)
-        side = min(sw, sh)
-        half = side // 2
-        left = max(0, min(sw - side, cx - half))
-        top = max(0, min(sh - side, cy - half))
-        pip_sq = src_im.crop((left, top, left + side, top + side)).resize((d, d), Image.Resampling.LANCZOS)
+        if pip_visible:
+            d = int(round(W * 0.18))
+            sw, sh = src_im.size
+            cx = int(pip_center_norm[0] * sw)
+            cy = int(pip_center_norm[1] * sh)
+            side = min(sw, sh)
+            half = side // 2
+            left = max(0, min(sw - side, cx - half))
+            top = max(0, min(sh - side, cy - half))
+            pip_sq = src_im.crop((left, top, left + side, top + side)).resize((d, d), Image.Resampling.LANCZOS)
 
-        mask = Image.new("L", (d, d), 0)
-        draw_m = ImageDraw.Draw(mask)
-        draw_m.ellipse((0, 0, d - 1, d - 1), fill=255)
+            mask = Image.new("L", (d, d), 0)
+            draw_m = ImageDraw.Draw(mask)
+            draw_m.ellipse((0, 0, d - 1, d - 1), fill=255)
 
-        mx = int(round(W * 0.03))
-        my = int(round(H * 0.04))
-        px = W - d - mx
-        py = my
+            mx = int(round(W * 0.03))
+            my = int(round(H * 0.04))
+            px = W - d - mx
+            py = my
 
-        overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        d_ov = ImageDraw.Draw(overlay)
-        # Subtle shadow + border ring
-        d_ov.ellipse((px - 2, py + 2, px + d + 4, py + d + 6), fill=(0, 0, 0, 140))
-        d_ov.ellipse((px - 2, py - 2, px + d + 2, py + d + 2), fill=(245, 158, 11, 240))
-        bg = Image.alpha_composite(bg, overlay)
-        bg.paste(pip_sq, (px, py), mask)
+            overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            d_ov = ImageDraw.Draw(overlay)
+            d_ov.ellipse((px - 2, py + 2, px + d + 4, py + d + 6), fill=(0, 0, 0, 140))
+            d_ov.ellipse((px - 2, py - 2, px + d + 2, py + d + 2), fill=(245, 158, 11, 240))
+            bg = Image.alpha_composite(bg, overlay)
+            bg.paste(pip_sq, (px, py), mask)
 
-        # Caption bar preview at bottom-center
+        # Crisp 2-line Science Documentary Caption preview at bottom-center
         if caption_text:
+            font = _load_preview_font(17)
+            lines = _wrap_two_lines(caption_text, max_chars=44)
+            box_h = 30 if len(lines) == 1 else 52
             cap_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             dc = ImageDraw.Draw(cap_ov)
-            dc.rounded_rectangle((70, H - 56, W - 70, H - 14), radius=6, fill=(10, 14, 24, 175))
-            snippet = caption_text[:68] + ("..." if len(caption_text) > 68 else "")
-            dc.text((W // 2, H - 35), snippet, fill=(255, 255, 255, 255), anchor="mm")
+            dc.rounded_rectangle((46, H - box_h - 14, W - 46, H - 10), radius=8, fill=(10, 14, 24, 185))
+            y_start = H - box_h - 7
+            for idx, ln in enumerate(lines):
+                dc.text((W // 2, y_start + idx * 22), ln, font=font, fill=(255, 255, 255, 255), anchor="ma")
             bg = Image.alpha_composite(bg, cap_ov)
 
-        bg.convert("RGB").save(out_path, quality=88)
+        bg.convert("RGB").save(out_path, quality=90)
     return out_path
 
 
@@ -300,6 +335,10 @@ def generate_storyboard(
     prompts_path: Path = IMAGE_PROMPTS_DIR / "image_prompts.json",
     out_json: Path = STORYBOARD_DIR / "storyboard.json",
     extract_frames: bool = True,
+    trim_start_s: float = 0.0,
+    trim_end_s: Optional[float] = None,
+    pip_visible_override: Optional[bool] = None,
+    preserve_pauses: bool = False,
 ) -> dict[str, Any]:
     settings = load_editing_settings()
     ed_cfg = settings.get("editing", {})
@@ -322,17 +361,27 @@ def generate_storyboard(
     duration_s = float(media_meta.get("duration_s", 0.0))
     if duration_s <= 0.0 and analysis.get("segments"):
         duration_s = float(analysis["segments"][-1]["end_s"])
+    effective_end_s = min(duration_s, trim_end_s) if trim_end_s else duration_s
 
     speaker_info = inspection.get("speaker_analysis", {})
     pip_center = speaker_info.get("recommended_crop_center_norm", [0.5, 0.38])
     face_ok = speaker_info.get("face_detected_ratio", 1.0) >= 0.5 or not speaker_info
+    pip_enabled = bool(pip_cfg.get("enabled", True)) if pip_visible_override is None else pip_visible_override
 
-    kept_spans = _compute_kept_spans(
-        duration_s,
-        analysis.get("silences", []),
-        float(ed_cfg.get("min_silence_cut_s", 0.85)),
-        float(ed_cfg.get("keep_silence_pad_s", 0.15)),
-    )
+    if preserve_pauses:
+        kept_spans = [(round(trim_start_s, 3), round(effective_end_s, 3))]
+    else:
+        raw_spans = _compute_kept_spans(
+            effective_end_s,
+            analysis.get("silences", []),
+            float(ed_cfg.get("min_silence_cut_s", 0.85)),
+            float(ed_cfg.get("keep_silence_pad_s", 0.15)),
+        )
+        kept_spans = [
+            (round(max(trim_start_s, s0), 3), round(min(effective_end_s, s1), 3))
+            for s0, s1 in raw_spans
+            if min(effective_end_s, s1) > max(trim_start_s, s0) + 0.2
+        ]
     raw_scenes = _group_into_scenes(
         kept_spans,
         analysis.get("segments", []),
@@ -396,6 +445,7 @@ def generate_storyboard(
                 rs["transcript_excerpt"],
                 pip_center,
                 STORYBOARD_FRAMES_DIR / f"v{version}_preview_{s_num:04d}.jpg",
+                pip_visible=pip_enabled,
             )
 
         scenes.append(
@@ -417,7 +467,7 @@ def generate_storyboard(
                 "main_visual_path": main_visual_path,
                 "image_prompt_id": matched_prompt["image_id"] if matched_prompt else "",
                 "image_prompt_text": matched_prompt["english_prompt"] if matched_prompt else "",
-                "pip_visible": bool(pip_cfg.get("enabled", True)),
+                "pip_visible": pip_enabled,
                 "pip_position": pip_cfg.get("position", "top-right"),
                 "pip_width_ratio": float(pip_cfg.get("width_ratio", 0.18)),
                 "pip_crop_center_norm": pip_center,

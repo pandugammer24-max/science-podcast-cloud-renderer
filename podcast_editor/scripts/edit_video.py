@@ -179,42 +179,32 @@ def render_segment(
     mask_path: Path,
     ring_path: Path,
     seg_out: Path,
+    exact_frames: Optional[int] = None,
 ) -> Path:
-    """Render one timeline scene segment with synchronized moving circular Huberman PiP and voice audio."""
+    """Render one timeline scene segment with exact frame count and optional circular Huberman PiP."""
     ffmpeg = find_binary("ffmpeg")
     W = int(output_spec["width"])
     H = int(output_spec["height"])
     fps = float(output_spec["fps"])
     src_start = float(scene["src_start_s"])
     src_end = float(scene["src_end_s"])
-    dur = max(0.2, src_end - src_start)
+    dur = (exact_frames / fps) if exact_frames else max(0.2, src_end - src_start)
 
-    diameter = int(round(W * float(scene.get("pip_width_ratio", pip_spec.get("width_ratio", 0.18)))))
-    if diameter % 2:
-        diameter += 1
-
-    px, py = _pip_coordinates(
-        W,
-        H,
-        diameter,
-        scene.get("pip_position", pip_spec.get("position", "top-right")),
-        float(pip_spec.get("margin_x_ratio", 0.03)),
-        float(pip_spec.get("margin_y_ratio", 0.04)),
-    )
-    with Image.open(ring_path) as r_im:
-        pad = (r_im.width - diameter) // 2
-
-    cx_norm, cy_norm = scene.get("pip_crop_center_norm", [0.5, 0.38])
+    pip_visible = bool(scene.get("pip_visible", True))
     v_type = scene.get("main_visual_type", "original_footage")
     v_path = scene.get("main_visual_path", "")
+    need_src_video = pip_visible or (v_type == "original_footage") or (not v_path) or (not Path(v_path).exists())
 
     cmd: list[str] = [ffmpeg, "-y"]
-    # Input 0: source podcast segment (fast seek before -i, exact trim in filter)
-    cmd.extend(["-ss", f"{src_start:.3f}", "-t", f"{dur:.3f}", "-i", str(source_video)])
+    if need_src_video:
+        cmd.extend(["-ss", f"{src_start:.3f}", "-t", f"{dur:.3f}", "-i", str(source_video)])
+        next_idx = 1
+        main_in_label = "src_v"
+    else:
+        # No source video frames needed when replacing main visual with approved image/B-roll & PiP is off
+        next_idx = 0
+        main_in_label = "0:v"
 
-    # Optional Input 1: approved scientific image or B-roll
-    next_idx = 1
-    main_in_label = "src_v"
     if v_type == "approved_image" and v_path and Path(v_path).exists():
         cmd.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(v_path)])
         main_in_label = f"{next_idx}:v"
@@ -224,17 +214,12 @@ def render_segment(
         main_in_label = f"{next_idx}:v"
         next_idx += 1
 
-    # Mask & Ring inputs
-    mask_idx = next_idx
-    ring_idx = next_idx + 1
-    cmd.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(mask_path)])
-    cmd.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(ring_path)])
-
     filter_parts: list[str] = []
-    if main_in_label == "src_v":
-        filter_parts.append(f"[0:v]setpts=PTS-STARTPTS,split=2[src_v][pip_raw]")
-    else:
-        filter_parts.append(f"[0:v]setpts=PTS-STARTPTS[pip_raw]")
+    if need_src_video:
+        if main_in_label == "src_v":
+            filter_parts.append("[0:v]setpts=PTS-STARTPTS,split=2[src_v][pip_raw]")
+        else:
+            filter_parts.append("[0:v]setpts=PTS-STARTPTS[pip_raw]")
 
     filter_parts.append(
         _build_main_visual_filter(
@@ -249,8 +234,27 @@ def render_segment(
         )
     )
 
-    if scene.get("pip_visible", True):
-        # Natural 1:1 square crop centered on Dr. Huberman's face, scaled to diameter x diameter
+    if pip_visible:
+        diameter = int(round(W * float(scene.get("pip_width_ratio", pip_spec.get("width_ratio", 0.18)))))
+        if diameter % 2:
+            diameter += 1
+        px, py = _pip_coordinates(
+            W,
+            H,
+            diameter,
+            scene.get("pip_position", pip_spec.get("position", "top-right")),
+            float(pip_spec.get("margin_x_ratio", 0.03)),
+            float(pip_spec.get("margin_y_ratio", 0.04)),
+        )
+        with Image.open(ring_path) as r_im:
+            pad = (r_im.width - diameter) // 2
+        cx_norm, cy_norm = scene.get("pip_crop_center_norm", [0.5, 0.38])
+
+        mask_idx = next_idx
+        ring_idx = next_idx + 1
+        cmd.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(mask_path)])
+        cmd.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(ring_path)])
+
         crop_side = "min(iw\\,ih)"
         crop_x = f"max(0\\,min(iw-{crop_side}\\,iw*{cx_norm:.4f}-{crop_side}/2))"
         crop_y = f"max(0\\,min(ih-{crop_side}\\,ih*{cy_norm:.4f}-{crop_side}/2))"
@@ -259,15 +263,11 @@ def render_segment(
             f"scale={diameter}:{diameter},setsar=1,format=rgba[pip_sq]"
         )
         filter_parts.append(f"[{mask_idx}:v]format=gray[pip_alpha]")
-        filter_parts.append(f"[pip_sq][pip_alpha]alphamerge[pip_circ]")
+        filter_parts.append("[pip_sq][pip_alpha]alphamerge[pip_circ]")
         filter_parts.append(f"[main_v][{ring_idx}:v]overlay=x={px - pad}:y={py - pad}:shortest=1[with_ring]")
         filter_parts.append(f"[with_ring][pip_circ]overlay=x={px}:y={py}:shortest=1,format=yuv420p[vout]")
     else:
         filter_parts.append("[main_v]format=yuv420p[vout]")
-
-    # Audio trim & normalization to consistent 48kHz stereo
-    sample_rate = int(output_spec.get("audio_sample_rate", 48000))
-    filter_parts.append(f"[0:a]asetpts=PTS-STARTPTS,aresample={sample_rate},aformat=sample_rates={sample_rate}:channel_layouts=stereo[aout]")
 
     filter_complex = ";".join(filter_parts)
     seg_out.parent.mkdir(parents=True, exist_ok=True)
@@ -277,25 +277,94 @@ def render_segment(
             filter_complex,
             "-map",
             "[vout]",
-            "-map",
-            "[aout]",
+            "-an",
             "-c:v",
             output_spec.get("video_codec", "libx264"),
             "-preset",
             "veryfast",
             "-crf",
             "16",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "256k",
-            "-t",
-            f"{dur:.3f}",
-            str(seg_out),
         ]
     )
+    if exact_frames:
+        cmd.extend(["-frames:v", str(exact_frames)])
+    else:
+        cmd.extend(["-t", f"{dur:.3f}"])
+    cmd.append(str(seg_out))
     run_subprocess(cmd)
     return seg_out
+
+
+def _extract_contiguous_voice_wav(
+    source_video: Path,
+    scenes: list[dict[str, Any]],
+    sample_rate: int,
+    wav_out: Path,
+) -> Path:
+    """
+    Extract continuous voice PCM WAV across contiguous kept source spans so multi-scene
+    visual cuts never introduce AAC boundary clicks or audio drift.
+    """
+    ffmpeg = find_binary("ffmpeg")
+    spans: list[tuple[float, float]] = []
+    for sc in scenes:
+        s0, s1 = float(sc["src_start_s"]), float(sc["src_end_s"])
+        if spans and abs(s0 - spans[-1][1]) <= 0.05:
+            spans[-1] = (spans[-1][0], s1)
+        else:
+            spans.append((s0, s1))
+
+    wav_out.parent.mkdir(parents=True, exist_ok=True)
+    if len(spans) == 1:
+        s0, s1 = spans[0]
+        run_subprocess(
+            [
+                ffmpeg,
+                "-y",
+                "-ss",
+                f"{s0:.3f}",
+                "-to",
+                f"{s1:.3f}",
+                "-i",
+                str(source_video),
+                "-vn",
+                "-ac",
+                "2",
+                "-ar",
+                str(sample_rate),
+                "-c:a",
+                "pcm_s16le",
+                str(wav_out),
+            ]
+        )
+        return wav_out
+
+    parts = []
+    labels = []
+    for idx, (s0, s1) in enumerate(spans):
+        lbl = f"[a{idx}]"
+        parts.append(
+            f"[0:a]atrim=start={s0:.3f}:end={s1:.3f},asetpts=PTS-STARTPTS,"
+            f"aresample={sample_rate},aformat=sample_rates={sample_rate}:channel_layouts=stereo{lbl}"
+        )
+        labels.append(lbl)
+    parts.append(f"{''.join(labels)}concat=n={len(spans)}:v=0:a=1[aout]")
+    run_subprocess(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(source_video),
+            "-filter_complex",
+            ";".join(parts),
+            "-map",
+            "[aout]",
+            "-c:a",
+            "pcm_s16le",
+            str(wav_out),
+        ]
+    )
+    return wav_out
 
 
 def execute_timeline_edits(
@@ -340,22 +409,28 @@ def execute_timeline_edits(
         cache_dir=work_dir / "pip_cache",
     )
 
+    fps = float(output_spec["fps"])
+    cum_frames = 0
     segment_files: list[Path] = []
     for sc in scenes:
         s_num = int(sc["scene_number"])
+        target_cum = max(cum_frames + 1, int(round(float(sc["out_end_s"]) * fps)))
+        exact_frames = target_cum - cum_frames
+        cum_frames = target_cum
+
         seg_file = work_dir / "segments" / f"seg_{s_num:04d}.mp4"
         if s_num in done_set and seg_file.exists() and seg_file.stat().st_size > 0:
             logger.info("Resuming from checkpoint: skipping already rendered scene %d", s_num)
             segment_files.append(seg_file)
             continue
 
-        logger.info("Rendering edited segment %d/%d (%.2fs–%.2fs)", s_num, len(scenes), sc["src_start_s"], sc["src_end_s"])
-        render_segment(sc, source_video, output_spec, pip_spec, mask_path, ring_path, seg_file)
+        logger.info("Rendering edited segment %d/%d (%.2fs–%.2fs, %df)", s_num, len(scenes), sc["src_start_s"], sc["src_end_s"], exact_frames)
+        render_segment(sc, source_video, output_spec, pip_spec, mask_path, ring_path, seg_file, exact_frames=exact_frames)
         done_set.add(s_num)
         save_json(checkpoint_path, {"completed_scenes": sorted(done_set), "updated_at": utc_now_iso()})
         segment_files.append(seg_file)
 
-    # Concatenate segments into edited video & extract edited voice WAV
+    # Concatenate video-only segments cleanly & extract continuous PCM voice WAV
     ffmpeg = find_binary("ffmpeg")
     concat_list = work_dir / "concat_list.txt"
     concat_list.write_text(
@@ -381,21 +456,11 @@ def execute_timeline_edits(
             str(edited_video),
         ]
     )
-    run_subprocess(
-        [
-            ffmpeg,
-            "-y",
-            "-i",
-            str(edited_video),
-            "-vn",
-            "-ac",
-            "2",
-            "-ar",
-            str(output_spec.get("audio_sample_rate", 48000)),
-            "-c:a",
-            "pcm_s16le",
-            str(edited_voice_wav),
-        ]
+    _extract_contiguous_voice_wav(
+        source_video,
+        scenes,
+        int(output_spec.get("audio_sample_rate", 48000)),
+        edited_voice_wav,
     )
 
     result = {
