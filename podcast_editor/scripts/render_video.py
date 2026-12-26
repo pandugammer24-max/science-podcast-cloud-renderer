@@ -210,7 +210,7 @@ def dispatch_cloud_render(
         source_key = f"{job_prefix}/inputs/source_{source_local.name}"
         r2.upload_file(source_local, source_key)
 
-        asset_map: dict[str, str] = {str(source_local): source_key}
+        asset_map: dict[str, str] = {str(source_local): source_key, timeline["source_file"]: source_key}
         for sc in timeline["scenes"]:
             for key_field in ("main_visual_path", "music_file", "sfx_file"):
                 val = sc.get(key_field, "")
@@ -220,6 +220,7 @@ def dispatch_cloud_render(
                         rkey = f"{job_prefix}/inputs/assets/{Path(lp).name}"
                         r2.upload_file(Path(lp), rkey)
                         asset_map[lp] = rkey
+                    asset_map[val] = asset_map[lp]
 
         bundle_manifest = {
             "job_id": job_id,
@@ -249,7 +250,7 @@ def dispatch_cloud_render(
         staging_id = str(rel["id"])
         src_asset_name = f"source_{source_local.name}"
         gh.upload_staging_asset(rel["id"], source_local, src_asset_name)
-        asset_map = {str(source_local): src_asset_name}
+        asset_map = {str(source_local): src_asset_name, timeline["source_file"]: src_asset_name}
         for sc in timeline["scenes"]:
             for key_field in ("main_visual_path", "music_file", "sfx_file"):
                 val = sc.get(key_field, "")
@@ -259,6 +260,7 @@ def dispatch_cloud_render(
                         aname = f"asset_{len(asset_map)}_{Path(lp).name}"
                         gh.upload_staging_asset(rel["id"], Path(lp), aname)
                         asset_map[lp] = aname
+                    asset_map[val] = asset_map[lp]
 
         bundle_manifest = {
             "job_id": job_id,

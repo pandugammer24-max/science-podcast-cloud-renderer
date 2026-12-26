@@ -135,7 +135,8 @@ def run_cloud_render(
         local_map: dict[str, str] = {}
         for orig_local, remote_key in asset_map.items():
             dl_dest = runner_tmp / "inputs" / Path(remote_key).name
-            r2.download_file(remote_key, dl_dest)
+            if not dl_dest.exists():
+                r2.download_file(remote_key, dl_dest)
             local_map[orig_local] = str(dl_dest.resolve())
     else:
         assert gh is not None and staging_release_id is not None
@@ -148,7 +149,8 @@ def run_cloud_render(
         local_map = {}
         for orig_local, asset_name in asset_map.items():
             dl_dest = runner_tmp / "inputs" / asset_name
-            gh.download_staging_asset(assets[asset_name], dl_dest)
+            if not dl_dest.exists():
+                gh.download_staging_asset(assets[asset_name], dl_dest)
             local_map[orig_local] = str(dl_dest.resolve())
 
     sb = load_json(sb_path)
@@ -158,8 +160,16 @@ def run_cloud_render(
     for sc in sb.get("scenes", []):
         for field in ("main_visual_path", "music_file", "sfx_file"):
             old_v = sc.get(field, "")
-            if old_v and old_v in local_map:
-                sc[field] = local_map[old_v]
+            if old_v:
+                if old_v in local_map:
+                    sc[field] = local_map[old_v]
+                else:
+                    # Fallback match by basename across Windows/POSIX separators
+                    bname = old_v.replace("\\", "/").rsplit("/", 1)[-1]
+                    for k_orig, v_local in local_map.items():
+                        if k_orig.replace("\\", "/").rsplit("/", 1)[-1] == bname:
+                            sc[field] = v_local
+                            break
         if sc.get("music_file"):
             music_entries.append({"file_path": sc["music_file"], "rights_confirmed": True})
         if sc.get("sfx_file"):
