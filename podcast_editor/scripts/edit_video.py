@@ -252,14 +252,22 @@ def render_segment(
             str(n_frames),
             str(seg_out),
         ]
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         assert proc.stdin is not None
         try:
             for raw_bytes in iter_scene_rgb_frames(scene, W, H, n_frames):
                 proc.stdin.write(raw_bytes)
-            proc.stdin.close()
+            proc.stdin.flush()
         except BrokenPipeError:
             pass
+        finally:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+                # Python 3.11 communicate() calls self.stdin.flush() unless cleared
+                proc.stdin = None
         _, err_b = proc.communicate(timeout=180)
         if proc.returncode != 0:
             raise RuntimeError(f"FFmpeg rawvideo pipe failed (exit {proc.returncode}): {err_b.decode('utf-8', 'replace')[-1500:]}")

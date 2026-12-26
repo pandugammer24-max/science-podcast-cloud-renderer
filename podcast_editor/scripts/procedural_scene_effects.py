@@ -84,14 +84,31 @@ def _vignette_mask(out_w: int, out_h: int, strength: float = 0.38) -> np.ndarray
     return vig[:, :, None]
 
 
+def _fast_blur(img: np.ndarray, sigma: float, downscale: int = 6) -> np.ndarray:
+    """Fast multi-resolution Gaussian glow blur (~100x faster than full-HD large-kernel blur)."""
+    h, w = img.shape[:2]
+    ds = max(1, downscale) if min(h, w) >= 240 and sigma >= 8 else 1
+    if ds == 1:
+        return cv2.GaussianBlur(img, (0, 0), sigmaX=max(1.0, sigma))
+    sw = max(16, w // ds)
+    sh = max(16, h // ds)
+    small = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
+    blurred = cv2.GaussianBlur(small, (0, 0), sigmaX=max(1.0, sigma / ds))
+    return cv2.resize(blurred, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+@lru_cache(maxsize=32)
+def _graded_vignette_mul(out_w: int, out_h: int, tint: tuple[float, float, float], strength: float) -> np.ndarray:
+    vig = _vignette_mask(out_w, out_h, strength)
+    t_arr = np.array(tint, dtype=np.float32).reshape((1, 1, 3))
+    return vig * t_arr
+
+
 def _apply_grade_and_vignette(frame: np.ndarray, tint: tuple[float, float, float], vig_strength: float = 0.35) -> np.ndarray:
     out_h, out_w = frame.shape[:2]
-    vig = _vignette_mask(out_w, out_h, vig_strength)
+    mul = _graded_vignette_mul(out_w, out_h, tint, vig_strength)
     f = frame.astype(np.float32)
-    f[:, :, 0] *= tint[0]
-    f[:, :, 1] *= tint[1]
-    f[:, :, 2] *= tint[2]
-    f *= vig
+    f *= mul
     return np.clip(f, 0, 255).astype(np.uint8)
 
 
@@ -107,11 +124,11 @@ def _overlay_spotlight_sweep(frame: np.ndarray, progress: float, seed: int, warm
         sx = int(out_w * 0.5)
         sy = int(out_h * (0.25 + 0.45 * eased))
 
-    overlay = frame.copy()
+    overlay = np.zeros_like(frame)
     rad = int(out_w * 0.22)
     cv2.circle(overlay, (sx, sy), rad, (255, 200, 95) if warm else (90, 200, 255), -1, lineType=cv2.LINE_AA)
-    overlay = cv2.GaussianBlur(overlay, (0, 0), sigmaX=max(15, out_w // 18))
-    blended = cv2.addWeighted(frame, 0.80, overlay, 0.20, 0.0)
+    overlay = _fast_blur(overlay, float(max(15, out_w // 18)), downscale=8)
+    blended = cv2.addWeighted(frame, 0.85, overlay, 0.22, 0.0)
 
     # Subtle traveling synaptic glow particles (seeded uniquely)
     rng = np.random.default_rng(seed + 100)
@@ -184,10 +201,10 @@ def _render_procedural_animation_frame(
         # Expanding & contracting luminous respiratory orb + traveling airflow waves
         inhale_cycle = 0.5 - 0.5 * math.cos(2 * math.pi * progress + (seed % 3))
         orb_r = int(out_h * (0.14 + 0.11 * inhale_cycle))
-        glow_layer = frame.copy()
+        glow_layer = np.zeros_like(frame)
         cv2.circle(glow_layer, (cx, cy), int(orb_r * 1.6), (50, 175, 240), -1, lineType=cv2.LINE_AA)
-        glow_layer = cv2.GaussianBlur(glow_layer, (0, 0), sigmaX=max(12, out_w // 24))
-        frame = cv2.addWeighted(frame, 0.55, glow_layer, 0.45, 0.0)
+        glow_layer = _fast_blur(glow_layer, float(max(12, out_w // 24)), downscale=6)
+        frame = cv2.addWeighted(frame, 0.72, glow_layer, 0.50, 0.0)
         cv2.circle(frame, (cx, cy), orb_r, (250, 190, 70), max(2, out_w // 320), lineType=cv2.LINE_AA)
 
         xs = np.linspace(int(out_w * 0.08), int(out_w * 0.92), 220)
@@ -267,10 +284,10 @@ def _render_procedural_animation_frame(
             cv2.rectangle(frame, (x0, y_ax - int(out_h * 0.07)), (x1, y_ax + int(out_h * 0.07)), (38, 68, 108), -1)
             cv2.rectangle(frame, (x0, y_ax - int(out_h * 0.07)), (x1, y_ax + int(out_h * 0.07)), (90, 175, 235), 2)
         pulse_x = int(out_w * ((progress * 1.1) % 1.0))
-        glow_f = frame.copy()
+        glow_f = np.zeros_like(frame)
         cv2.circle(glow_f, (pulse_x, y_ax), int(out_h * 0.14), (255, 200, 75), -1, lineType=cv2.LINE_AA)
-        glow_f = cv2.GaussianBlur(glow_f, (0, 0), sigmaX=max(10, out_w // 30))
-        frame = cv2.addWeighted(frame, 0.55, glow_f, 0.45, 0.0)
+        glow_f = _fast_blur(glow_f, float(max(10, out_w // 30)), downscale=6)
+        frame = cv2.addWeighted(frame, 0.82, glow_f, 0.55, 0.0)
         cv2.circle(frame, (pulse_x, y_ax), max(6, out_w // 120), (255, 230, 130), -1, lineType=cv2.LINE_AA)
 
     elif visual_kind == "synapse_cleft_release_anim":
@@ -302,7 +319,7 @@ def _render_procedural_animation_frame(
             rad = int(out_h * rng.uniform(0.015, 0.055))
             col = (245, 185, 75) if b_i % 3 == 0 else (70, 175, 240)
             cv2.circle(frame, (bx, by), rad, col, -1, lineType=cv2.LINE_AA)
-        frame = cv2.GaussianBlur(frame, (0, 0), sigmaX=max(5, out_w // 90))
+        frame = _fast_blur(frame, float(max(5, out_w // 90)), downscale=4)
 
     elif visual_kind == "body_silhouette_scanner_anim":
         # Clean translucent human standing silhouette with focused warm scanner zone
@@ -314,10 +331,10 @@ def _render_procedural_animation_frame(
         cv2.ellipse(frame, (cx, int(out_h * 0.40)), (int(out_w * 0.065), int(out_h * 0.18)), 0, 0, 360, (55, 95, 145), 2, lineType=cv2.LINE_AA)
         cv2.line(frame, (cx - int(out_w * 0.03), int(out_h * 0.58)), (cx - int(out_w * 0.035), int(out_h * 0.90)), (55, 95, 145), 3, lineType=cv2.LINE_AA)
         cv2.line(frame, (cx + int(out_w * 0.03), int(out_h * 0.58)), (cx + int(out_w * 0.035), int(out_h * 0.90)), (55, 95, 145), 3, lineType=cv2.LINE_AA)
-        glow_s = frame.copy()
+        glow_s = np.zeros_like(frame)
         cv2.ellipse(glow_s, (cx, scan_y), (int(out_w * 0.22), int(out_h * 0.05)), 0, 0, 360, (250, 190, 70), -1, lineType=cv2.LINE_AA)
-        glow_s = cv2.GaussianBlur(glow_s, (0, 0), sigmaX=max(10, out_w // 35))
-        frame = cv2.addWeighted(frame, 0.55, glow_s, 0.45, 0.0)
+        glow_s = _fast_blur(glow_s, float(max(10, out_w // 35)), downscale=6)
+        frame = cv2.addWeighted(frame, 0.80, glow_s, 0.50, 0.0)
         cv2.line(frame, (int(out_w * 0.24), scan_y), (int(out_w * 0.76), scan_y), (255, 214, 90), 2, lineType=cv2.LINE_AA)
 
     elif visual_kind == "cardiorespiratory_coherence_anim":
